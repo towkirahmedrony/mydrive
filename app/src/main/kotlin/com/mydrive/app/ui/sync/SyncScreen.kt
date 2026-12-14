@@ -574,7 +574,7 @@ private fun jobSubtitle(job: SyncJob): String {
     } else {
         parts += stateLabel(job.state)
     }
-    return parts.joinToString(" · ")
+    return parts.joinToString(", ")
 }
 
 private fun stateLabel(state: BackupState): String = when (state) {

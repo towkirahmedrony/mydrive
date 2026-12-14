@@ -502,7 +502,7 @@ fun ProgressCard(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = "$fileSize · $stateLabel",
+                text = "$stateLabel, $fileSize",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

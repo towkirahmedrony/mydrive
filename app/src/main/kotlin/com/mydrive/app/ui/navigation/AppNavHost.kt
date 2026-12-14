@@ -4,14 +4,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Photo
@@ -20,8 +16,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,17 +27,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -88,13 +76,11 @@ import com.mydrive.app.ui.vault.VaultViewModel
 import com.mydrive.app.ui.sync.SyncScreen
 import com.mydrive.app.ui.sync.SyncViewModel
 import com.mydrive.app.ui.theme.Copper
-import com.mydrive.app.ui.theme.Radius
 import com.mydrive.app.ui.theme.Spacing
 import com.mydrive.app.ui.trash.TrashScreen
 import com.mydrive.app.ui.trash.TrashViewModel
 import com.mydrive.app.ui.trash.TrashViewerScreen
 import com.mydrive.app.ui.trash.TrashViewerViewModel
-import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 private data class TabItem(
@@ -127,12 +113,10 @@ fun AppNavHost(
         currentDestination?.route?.startsWith("trash-viewer") == true ||
         currentDestination?.route?.startsWith("editor") == true
     val isDeveloperConsole = currentDestination?.route == AppDestination.DeveloperConsole.route
-    val isSignIn = currentDestination?.route == AppDestination.SignIn.route
     val isVaultRoute = currentDestination?.route == AppDestination.HiddenPhotos.route ||
         currentDestination?.route == AppDestination.VaultSettings.route
     val showBottomBar = !isViewer && !isDeveloperConsole && currentDestination?.route in bottomDestinations.map { it.route }
     val colors = MaterialTheme.colorScheme
-    var developerFabOffset by remember { mutableStateOf(Offset.Zero) }
     val permissionScope = rememberCoroutineScope()
     val loadState by repository.loadState.collectAsStateWithLifecycle()
     val appContext = LocalContext.current.applicationContext as MyDriveApp
@@ -158,15 +142,10 @@ fun AppNavHost(
         containerColor = colors.background,
         bottomBar = {
             if (showBottomBar) {
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                        .clip(RoundedCornerShape(Radius.xl))
-                        .background(colors.surfaceVariant)
-                        .border(1.dp, colors.outlineVariant, RoundedCornerShape(Radius.xl))
-                ) {
+                androidx.compose.foundation.layout.Column {
+                    HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
                     NavigationBar(
-                        containerColor = Color.Transparent,
+                        containerColor = colors.surface,
                         tonalElevation = 0.dp
                     ) {
                         tabs.forEach { tab ->
@@ -436,35 +415,6 @@ fun AppNavHost(
                     viewModel = vm,
                     onBack = { navController.popBackStack() }
                 )
-                }
-            }
-            if (!isDeveloperConsole && !isSignIn) {
-                ExtendedFloatingActionButton(
-                    onClick = { navController.navigate(AppDestination.DeveloperConsole.route) },
-                    modifier = Modifier
-                        .align(androidx.compose.ui.Alignment.TopEnd)
-                        .statusBarsPadding()
-                        .padding(top = 12.dp, end = 16.dp)
-                        .offset {
-                            IntOffset(
-                                developerFabOffset.x.roundToInt(),
-                                developerFabOffset.y.roundToInt()
-                            )
-                        }
-                        .pointerInput(Unit) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                developerFabOffset += Offset(dragAmount.x, dragAmount.y)
-                            }
-                        },
-                    containerColor = Copper,
-                    contentColor = colors.onPrimary
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.BugReport,
-                        contentDescription = "Open Developer Logs"
-                    )
-                    Text("Logs")
                 }
             }
         }

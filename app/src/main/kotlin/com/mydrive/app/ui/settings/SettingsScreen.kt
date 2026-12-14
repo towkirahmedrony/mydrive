@@ -20,10 +20,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.Login
 import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.NotificationsNone
-import androidx.compose.material.icons.outlined.Policy
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.HorizontalDivider
@@ -238,31 +235,7 @@ fun SettingsScreen(
         item {
             SettingsGroup(title = "Other") {
                 SettingsRow(
-                    title = "Notifications",
-                    leading = Icons.Outlined.NotificationsNone,
-                    trailing = {
-                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = colors.onSurfaceVariant)
-                    }
-                )
-                HorizontalDivider(color = colors.outlineVariant)
-                SettingsRow(
-                    title = "Privacy Policy",
-                    leading = Icons.Outlined.Policy,
-                    trailing = {
-                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = colors.onSurfaceVariant)
-                    }
-                )
-                HorizontalDivider(color = colors.outlineVariant)
-                SettingsRow(
-                    title = "Terms",
-                    leading = Icons.Outlined.Description,
-                    trailing = {
-                        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = colors.onSurfaceVariant)
-                    }
-                )
-                HorizontalDivider(color = colors.outlineVariant)
-                SettingsRow(
-                    title = "About Albums",
+                    title = "About My Drive",
                     leading = Icons.Outlined.Info,
                     onClick = viewModel::onAboutTapped,
                     trailing = {

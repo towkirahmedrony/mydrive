@@ -105,7 +105,7 @@ object AuthErrorMapper {
         AuthErrorCode.EmailNotConfirmed -> "Confirm your email, then sign in."
         AuthErrorCode.OtpExpired -> "This code has expired. Request a new one."
         AuthErrorCode.OtpDisabled -> "Email verification codes are unavailable right now."
-        AuthErrorCode.UserBanned -> "This account is suspended and can't use Albums."
+        AuthErrorCode.UserBanned -> "This account is suspended."
         AuthErrorCode.OverRequestRateLimit,
         AuthErrorCode.OverEmailSendRateLimit -> "Too many attempts. Please wait and try again."
         AuthErrorCode.SessionExpired,

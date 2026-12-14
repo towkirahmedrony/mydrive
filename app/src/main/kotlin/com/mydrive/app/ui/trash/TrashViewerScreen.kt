@@ -270,7 +270,7 @@ fun TrashViewerScreen(
                     text = buildString {
                         append(if (isVideo) "Video in Trash" else "Photo in Trash")
                         if (expiry != null) {
-                            append(" · ")
+                            append(", ")
                             append(expiry)
                         }
                     },

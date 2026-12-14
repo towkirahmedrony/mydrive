@@ -14,7 +14,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import com.mydrive.app.R
 import com.mydrive.app.ui.components.PrimaryActionButton
 import com.mydrive.app.ui.theme.Copper
 import com.mydrive.app.ui.theme.Spacing
@@ -29,7 +31,11 @@ fun AuthLoadingScreen() {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("Albums", style = MaterialTheme.typography.headlineLarge, color = colors.onBackground)
+        Text(
+            stringResource(R.string.app_name),
+            style = MaterialTheme.typography.headlineLarge,
+            color = colors.onBackground
+        )
         Spacer(Modifier.height(Spacing.lg))
         CircularProgressIndicator(color = Copper)
     }
@@ -54,9 +60,9 @@ fun SuspendedAccountScreen(
         Spacer(Modifier.height(Spacing.sm))
         Text(
             text = if (name.isBlank()) {
-                "This account is disabled and can't use Albums."
+                "This account is disabled. Log out to use another account."
             } else {
-                "$name, this account is disabled and can't use Albums."
+                "$name, this account is disabled. Log out to use another account."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant,

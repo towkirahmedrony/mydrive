@@ -318,7 +318,7 @@ private fun TrashSection(
     val subtitle = buildString {
         append(if (count == 1) "1 item" else "$count items")
         if (sizeBytes > 0L) {
-            append(" · ")
+            append(", ")
             append(formatFileSize(sizeBytes))
         }
     }
@@ -327,14 +327,9 @@ private fun TrashSection(
             thickness = 1.dp,
             color = colors.outlineVariant
         )
-        Text(
-            text = "Trash Bin",
-            style = MaterialTheme.typography.labelLarge,
-            color = colors.onSurfaceVariant,
-            modifier = Modifier.padding(start = Spacing.xxs, top = Spacing.sm, bottom = Spacing.xs)
-        )
         Row(
             modifier = Modifier
+                .padding(top = Spacing.sm)
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
                 .clip(CardShape)

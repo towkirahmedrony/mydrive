@@ -40,7 +40,7 @@ fun formatPlaybackMs(milliseconds: Int): String {
 }
 
 fun formatDateTime(millis: Long): String {
-    return SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.US).format(Date(millis))
+    return SimpleDateFormat("MMM d, yyyy, h:mm a", Locale.US).format(Date(millis))
 }
 
 fun formatTrashExpiry(expiresMillis: Long, now: Long = System.currentTimeMillis()): String? {

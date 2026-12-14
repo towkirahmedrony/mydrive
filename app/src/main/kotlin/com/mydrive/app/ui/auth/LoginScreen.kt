@@ -17,9 +17,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mydrive.app.R
 import com.mydrive.app.ui.components.PrimaryActionButton
 import com.mydrive.app.ui.theme.Copper
 import com.mydrive.app.ui.theme.Spacing
@@ -41,7 +43,11 @@ fun LoginScreen(
             .padding(horizontal = Spacing.xl, vertical = Spacing.xxl),
         verticalArrangement = Arrangement.Center
     ) {
-        Text("Albums", style = MaterialTheme.typography.headlineLarge, color = colors.onBackground)
+        Text(
+            stringResource(R.string.app_name),
+            style = MaterialTheme.typography.headlineLarge,
+            color = colors.onBackground
+        )
         Spacer(Modifier.height(Spacing.xs))
         Text(
             "Sign in to continue",
