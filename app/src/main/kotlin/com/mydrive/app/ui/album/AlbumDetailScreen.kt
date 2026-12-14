@@ -1,8 +1,6 @@
 package com.mydrive.app.ui.album
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,8 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
@@ -21,7 +17,6 @@ import androidx.compose.material.icons.outlined.PlaylistRemove
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -34,9 +29,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mydrive.app.ui.components.HeaderIconButton
 import com.mydrive.app.ui.components.MediaGrid
 import com.mydrive.app.ui.components.SearchField
 import com.mydrive.app.ui.selection.MediaSelectionBottomBar
@@ -94,16 +89,11 @@ fun AlbumDetailScreen(
                         .padding(horizontal = Spacing.md, vertical = Spacing.sm),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CircleHeaderButton(
-                        onClick = onBack,
-                        contentDescription = "Back"
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Back",
-                            tint = colors.onSurface
-                        )
-                    }
+                    HeaderIconButton(
+                        icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = "Back",
+                        onClick = onBack
+                    )
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -116,31 +106,20 @@ fun AlbumDetailScreen(
                             color = colors.onSurfaceVariant
                         )
                     }
-                    CircleHeaderButton(
+                    HeaderIconButton(
+                        icon = if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
+                        contentDescription = if (searchOpen) "Close search" else "Search album",
                         onClick = {
                             searchOpen = !searchOpen
                             if (!searchOpen) viewModel.setQuery("")
-                        },
-                        contentDescription = if (searchOpen) "Close search" else "Search album"
-                    ) {
-                        Icon(
-                            if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
-                            contentDescription = if (searchOpen) "Close search" else "Search album",
-                            tint = colors.onSurface,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Box {
-                        CircleHeaderButton(
-                            onClick = { menuOpen = true },
-                            contentDescription = "Album options"
-                        ) {
-                            Icon(
-                                Icons.Outlined.MoreVert,
-                                contentDescription = "Album options",
-                                tint = colors.onSurface
-                            )
                         }
+                    )
+                    Box {
+                        HeaderIconButton(
+                            icon = Icons.Outlined.MoreVert,
+                            contentDescription = "Album options",
+                            onClick = { menuOpen = true }
+                        )
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             if (state.isUserAlbum) {
                                 DropdownMenuItem(
@@ -292,22 +271,3 @@ fun AlbumDetailScreen(
     }
 }
 
-@Composable
-private fun CircleHeaderButton(
-    onClick: () -> Unit,
-    contentDescription: String,
-    content: @Composable () -> Unit
-) {
-    val colors = MaterialTheme.colorScheme
-    Box(
-        modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .background(colors.surfaceVariant)
-            .border(1.dp, colors.outlineVariant, CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        content()
-    }
-}

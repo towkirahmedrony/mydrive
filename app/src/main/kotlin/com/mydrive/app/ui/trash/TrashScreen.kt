@@ -59,7 +59,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -68,6 +67,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mydrive.app.data.model.MediaItem
 import com.mydrive.app.ui.components.EmptyState
+import com.mydrive.app.ui.components.HeaderIconButton
 import com.mydrive.app.ui.components.MediaImage
 import com.mydrive.app.ui.components.MediaThumb
 import com.mydrive.app.ui.theme.Copper
@@ -129,7 +129,7 @@ fun TrashScreen(
                     .padding(horizontal = Spacing.md, vertical = Spacing.sm),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                HeaderIcon(
+                HeaderIconButton(
                     icon = if (state.selectionMode) Icons.Outlined.Close else Icons.AutoMirrored.Outlined.ArrowBack,
                     contentDescription = if (state.selectionMode) "Cancel selection" else "Back",
                     onClick = { if (state.selectionMode) viewModel.clearSelection() else onBack() }
@@ -155,9 +155,17 @@ fun TrashScreen(
                     )
                 }
                 if (state.selectionMode) {
-                    HeaderIcon(Icons.Outlined.SelectAll, "Select all") { viewModel.selectAll() }
+                    HeaderIconButton(
+                        icon = Icons.Outlined.SelectAll,
+                        contentDescription = "Select all",
+                        onClick = { viewModel.selectAll() }
+                    )
                 } else {
-                    HeaderIcon(Icons.Outlined.SelectAll, "Select") { viewModel.enterSelectionMode() }
+                    HeaderIconButton(
+                        icon = Icons.Outlined.SelectAll,
+                        contentDescription = "Select",
+                        onClick = { viewModel.enterSelectionMode() }
+                    )
                 }
             }
 
@@ -412,25 +420,6 @@ private fun TrashActionButton(
     )
 }
 
-@Composable
-private fun HeaderIcon(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit
-) {
-    val colors = MaterialTheme.colorScheme
-    Box(
-        modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .background(colors.surfaceVariant)
-            .border(1.dp, colors.outlineVariant, CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, contentDescription = contentDescription, tint = colors.onSurface, modifier = Modifier.size(20.dp))
-    }
-}
 
 private fun trashCountLabel(count: Int): String =
     if (count == 1) "1 item" else "$count items"

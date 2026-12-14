@@ -147,47 +147,45 @@ fun SettingsScreen(
         }
 
         item {
-            SettingsGroup(title = "Backup") {
+            SettingsGroup(
+                title = "Backup",
+                subtitle = if (state.isSignedIn) null else "Sign in to turn on backup."
+            ) {
                 SettingsSwitchRow(
                     title = "Automatic backup",
                     subtitle = "Keep new media backed up in the background",
-                    checked = state.preferences.automaticBackup,
-                    onCheckedChange = {
-                        if (state.isSignedIn) viewModel.setAutomaticBackup(it) else onSignIn()
-                    }
+                    checked = state.isSignedIn && state.preferences.automaticBackup,
+                    enabled = state.isSignedIn,
+                    onCheckedChange = viewModel::setAutomaticBackup
                 )
                 HorizontalDivider(color = colors.outlineVariant)
                 SettingsSwitchRow(
                     title = "Backup photos",
-                    checked = state.preferences.backupPhotos,
-                    onCheckedChange = {
-                        if (state.isSignedIn) viewModel.setBackupPhotos(it) else onSignIn()
-                    }
+                    checked = state.isSignedIn && state.preferences.backupPhotos,
+                    enabled = state.isSignedIn,
+                    onCheckedChange = viewModel::setBackupPhotos
                 )
                 HorizontalDivider(color = colors.outlineVariant)
                 SettingsSwitchRow(
                     title = "Backup videos",
-                    checked = state.preferences.backupVideos,
-                    onCheckedChange = {
-                        if (state.isSignedIn) viewModel.setBackupVideos(it) else onSignIn()
-                    }
+                    checked = state.isSignedIn && state.preferences.backupVideos,
+                    enabled = state.isSignedIn,
+                    onCheckedChange = viewModel::setBackupVideos
                 )
                 HorizontalDivider(color = colors.outlineVariant)
                 SettingsSwitchRow(
                     title = "Wi-Fi only",
                     subtitle = "Avoid using mobile data for uploads",
-                    checked = state.preferences.wifiOnly,
-                    onCheckedChange = {
-                        if (state.isSignedIn) viewModel.setWifiOnly(it) else onSignIn()
-                    }
+                    checked = state.isSignedIn && state.preferences.wifiOnly,
+                    enabled = state.isSignedIn,
+                    onCheckedChange = viewModel::setWifiOnly
                 )
                 HorizontalDivider(color = colors.outlineVariant)
                 SettingsSwitchRow(
                     title = "Upload while charging",
-                    checked = state.preferences.uploadWhileCharging,
-                    onCheckedChange = {
-                        if (state.isSignedIn) viewModel.setUploadWhileCharging(it) else onSignIn()
-                    }
+                    checked = state.isSignedIn && state.preferences.uploadWhileCharging,
+                    enabled = state.isSignedIn,
+                    onCheckedChange = viewModel::setUploadWhileCharging
                 )
             }
         }

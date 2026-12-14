@@ -23,15 +23,14 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Sort
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -49,7 +48,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -63,6 +61,7 @@ import com.mydrive.app.data.backup.BackupDiscoveryReason
 import com.mydrive.app.ui.album.AlbumNameDialog
 import com.mydrive.app.ui.components.AlbumCard
 import com.mydrive.app.ui.components.EmptyState
+import com.mydrive.app.ui.components.HeaderIconButton
 import com.mydrive.app.ui.components.SearchField
 import com.mydrive.app.ui.permission.MediaPermissionScreen
 import kotlinx.coroutines.launch
@@ -150,19 +149,25 @@ fun AlbumsScreen(
                 color = colors.onBackground,
                 modifier = Modifier.weight(1f)
             )
-            IconButtonCircle(
-                icon = Icons.Outlined.Add,
-                contentDescription = "New album"
-            ) {
-                viewModel.openCreateAlbum()
-            }
-            Box {
-                IconButtonCircle(
-                    icon = Icons.Outlined.Sort,
-                    contentDescription = "Sort albums"
-                ) {
-                    sortOpen = true
+            HeaderIconButton(
+                icon = if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
+                contentDescription = if (searchOpen) "Close search" else "Search albums",
+                onClick = {
+                    searchOpen = !searchOpen
+                    if (!searchOpen) viewModel.setQuery("")
                 }
+            )
+            HeaderIconButton(
+                icon = Icons.Outlined.Add,
+                contentDescription = "New album",
+                onClick = { viewModel.openCreateAlbum() }
+            )
+            Box {
+                HeaderIconButton(
+                    icon = Icons.Outlined.MoreVert,
+                    contentDescription = "Sort albums",
+                    onClick = { sortOpen = true }
+                )
                 DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
                     DropdownMenuItem(
                         text = { Text("Recently updated") },
@@ -186,13 +191,6 @@ fun AlbumsScreen(
                         }
                     )
                 }
-            }
-            IconButtonCircle(
-                icon = if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
-                contentDescription = if (searchOpen) "Close search" else "Search albums"
-            ) {
-                searchOpen = !searchOpen
-                if (!searchOpen) viewModel.setQuery("")
             }
         }
 
@@ -370,25 +368,5 @@ private fun TrashSection(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun IconButtonCircle(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit
-) {
-    val colors = MaterialTheme.colorScheme
-    Box(
-        modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .background(colors.surfaceVariant)
-            .border(1.dp, colors.outlineVariant, CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, contentDescription = contentDescription, tint = colors.onSurface, modifier = Modifier.size(20.dp))
     }
 }

@@ -20,12 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -51,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mydrive.app.MyDriveApp
 import com.mydrive.app.data.backup.BackupDiscoveryReason
 import com.mydrive.app.ui.components.EmptyState
+import com.mydrive.app.ui.components.HeaderIconButton
 import com.mydrive.app.ui.components.MediaGrid
 import com.mydrive.app.ui.components.SearchField
 import com.mydrive.app.ui.permission.MediaPermissionScreen
@@ -146,13 +144,14 @@ fun GalleryScreen(
                     color = colors.onBackground,
                     modifier = Modifier.weight(1f)
                 )
-                IconButtonCircle(
+                HeaderIconButton(
                     icon = if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
-                    contentDescription = if (searchOpen) "Close search" else "Search"
-                ) {
-                    searchOpen = !searchOpen
-                    if (!searchOpen) viewModel.setQuery("")
-                }
+                    contentDescription = if (searchOpen) "Close search" else "Search",
+                    onClick = {
+                        searchOpen = !searchOpen
+                        if (!searchOpen) viewModel.setQuery("")
+                    }
+                )
             }
         }
 
@@ -282,25 +281,5 @@ private fun FilterRow(
                     .semantics { contentDescription = label }
             )
         }
-    }
-}
-
-@Composable
-private fun IconButtonCircle(
-    icon: ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit
-) {
-    val colors = MaterialTheme.colorScheme
-    Box(
-        modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .background(colors.surfaceVariant)
-            .border(1.dp, colors.outlineVariant, CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(icon, contentDescription = contentDescription, tint = colors.onSurface, modifier = Modifier.size(20.dp))
     }
 }
