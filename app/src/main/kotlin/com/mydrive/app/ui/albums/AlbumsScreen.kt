@@ -25,14 +25,12 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -60,6 +58,9 @@ import com.mydrive.app.data.album.AlbumSort
 import com.mydrive.app.data.backup.BackupDiscoveryReason
 import com.mydrive.app.ui.album.AlbumNameDialog
 import com.mydrive.app.ui.components.AlbumCard
+import com.mydrive.app.ui.components.AppDropdownMenu
+import com.mydrive.app.ui.components.AppDropdownMenuDivider
+import com.mydrive.app.ui.components.AppDropdownMenuItem
 import com.mydrive.app.ui.components.EmptyState
 import com.mydrive.app.ui.components.HeaderIconButton
 import com.mydrive.app.ui.components.SearchField
@@ -164,27 +165,32 @@ fun AlbumsScreen(
             )
             Box {
                 HeaderIconButton(
-                    icon = Icons.Outlined.MoreVert,
+                    icon = Icons.Filled.MoreVert,
                     contentDescription = "Sort albums",
                     onClick = { sortOpen = true }
                 )
-                DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Recently updated") },
+                AppDropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
+                    AppDropdownMenuItem(
+                        text = "Recently updated",
+                        showSelectedCheck = state.sort == AlbumSort.RECENTLY_UPDATED,
                         onClick = {
                             sortOpen = false
                             viewModel.setSort(AlbumSort.RECENTLY_UPDATED)
                         }
                     )
-                    DropdownMenuItem(
-                        text = { Text("Name") },
+                    AppDropdownMenuDivider()
+                    AppDropdownMenuItem(
+                        text = "Name",
+                        showSelectedCheck = state.sort == AlbumSort.NAME,
                         onClick = {
                             sortOpen = false
                             viewModel.setSort(AlbumSort.NAME)
                         }
                     )
-                    DropdownMenuItem(
-                        text = { Text("Item count") },
+                    AppDropdownMenuDivider()
+                    AppDropdownMenuItem(
+                        text = "Item count",
+                        showSelectedCheck = state.sort == AlbumSort.ITEM_COUNT,
                         onClick = {
                             sortOpen = false
                             viewModel.setSort(AlbumSort.ITEM_COUNT)

@@ -25,15 +25,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Videocam
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +60,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mydrive.app.data.local.VaultItemEntity
 import com.mydrive.app.data.vault.VaultBiometricGate
 import com.mydrive.app.data.vault.VaultPinCrypto
+import com.mydrive.app.ui.components.AppDropdownMenu
+import com.mydrive.app.ui.components.AppDropdownMenuDivider
+import com.mydrive.app.ui.components.AppDropdownMenuItem
 import com.mydrive.app.ui.theme.ChipShape
 import com.mydrive.app.ui.theme.Copper
 import com.mydrive.app.ui.theme.MediaShape
@@ -428,20 +429,21 @@ private fun VaultMediaScreen(
             }
             Box {
                 IconButton(onClick = { menuOpen = true }) {
-                    Icon(Icons.Outlined.MoreVert, contentDescription = "Vault options", tint = colors.onSurfaceVariant)
+                    Icon(Icons.Filled.MoreVert, contentDescription = "Vault options", tint = colors.onBackground)
                 }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(
-                        text = { Text("Vault settings") },
-                        leadingIcon = { Icon(Icons.Outlined.Settings, contentDescription = null) },
+                AppDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    AppDropdownMenuItem(
+                        text = "Vault settings",
+                        leadingIcon = Icons.Outlined.Settings,
                         onClick = {
                             menuOpen = false
                             onOpenSettings()
                         }
                     )
-                    DropdownMenuItem(
-                        text = { Text("Lock vault") },
-                        leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+                    AppDropdownMenuDivider()
+                    AppDropdownMenuItem(
+                        text = "Lock vault",
+                        leadingIcon = Icons.Outlined.Lock,
                         onClick = {
                             menuOpen = false
                             onLock()

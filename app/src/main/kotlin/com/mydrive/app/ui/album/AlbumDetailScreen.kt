@@ -10,13 +10,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PlaylistRemove
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -31,6 +29,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mydrive.app.ui.components.AppDropdownMenu
+import com.mydrive.app.ui.components.AppDropdownMenuDivider
+import com.mydrive.app.ui.components.AppDropdownMenuItem
 import com.mydrive.app.ui.components.HeaderIconButton
 import com.mydrive.app.ui.components.MediaGrid
 import com.mydrive.app.ui.components.SearchField
@@ -116,28 +117,31 @@ fun AlbumDetailScreen(
                     )
                     Box {
                         HeaderIconButton(
-                            icon = Icons.Outlined.MoreVert,
+                            icon = Icons.Filled.MoreVert,
                             contentDescription = "Album options",
                             onClick = { menuOpen = true }
                         )
-                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        AppDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             if (state.isUserAlbum) {
-                                DropdownMenuItem(
-                                    text = { Text("Rename") },
+                                AppDropdownMenuItem(
+                                    text = "Rename",
                                     onClick = {
                                         menuOpen = false
                                         viewModel.openRename()
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("Add photos/videos") },
+                                AppDropdownMenuDivider()
+                                AppDropdownMenuItem(
+                                    text = "Add photos/videos",
                                     onClick = {
                                         menuOpen = false
                                         viewModel.openAddMedia()
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("Delete album") },
+                                AppDropdownMenuDivider()
+                                AppDropdownMenuItem(
+                                    text = "Delete album",
+                                    destructive = true,
                                     onClick = {
                                         menuOpen = false
                                         viewModel.openDelete()
@@ -145,8 +149,9 @@ fun AlbumDetailScreen(
                                 )
                             }
                             if (selecting.not() && state.groups.isNotEmpty() && state.isUserAlbum) {
-                                DropdownMenuItem(
-                                    text = { Text("Organize") },
+                                AppDropdownMenuDivider()
+                                AppDropdownMenuItem(
+                                    text = "Organize",
                                     onClick = {
                                         menuOpen = false
                                         visibleItems.firstOrNull()?.id?.let { viewModel.selection.onItemLongClick(it) }
