@@ -54,24 +54,7 @@ jobs:
           MYDRIVE_KEY_ALIAS: ${{ secrets.MYDRIVE_KEY_ALIAS }}
           MYDRIVE_KEY_PASSWORD: ${{ secrets.MYDRIVE_KEY_PASSWORD }}
         run: |
-          set -o pipefail
-          ./gradlew assembleRelease --stacktrace 2>&1 | tee build.log
-
-      # TEMP diagnostics: publish the compiler output so it can be read
-      # without a GitHub token. Remove this step after the build is green.
-      - name: Publish build log
-        if: failure()
-        run: |
-          {
-            echo "run: ${{ github.run_number }}"
-            grep -nE "^e: |error:|FAILURE:|What went wrong|Caused by" build.log | head -n 120
-          } > build-error.txt || true
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout -B build-log
-          git add -f build-error.txt
-          git commit -m "build log ${{ github.run_number }}" || true
-          git push -f origin build-log
+          ./gradlew assembleRelease --stacktrace
 
       # Locate the signed Release APK, reject unsigned/debug output, and verify
       # the package identity and signing certificate before publishing.
