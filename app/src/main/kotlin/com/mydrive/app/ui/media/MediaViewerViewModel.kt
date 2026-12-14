@@ -197,7 +197,7 @@ class MediaViewerViewModel(
             MediaStore.createWriteRequest(context.contentResolver, listOf(uri))
         }.getOrNull() ?: return false
         pendingConsentAction = action
-        _pendingConsent.value = sender
+        _pendingConsent.value = sender.intentSender
         return true
     }
 
