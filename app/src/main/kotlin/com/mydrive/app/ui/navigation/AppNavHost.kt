@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -77,6 +79,7 @@ import com.mydrive.app.ui.settings.SettingsScreen
 import com.mydrive.app.ui.settings.SettingsViewModel
 import com.mydrive.app.ui.settings.TelegramSettingsScreen
 import com.mydrive.app.data.vault.VaultBiometricGate
+import com.mydrive.app.ui.auth.AuthNavHost
 import com.mydrive.app.ui.vault.VaultScreen
 import com.mydrive.app.ui.vault.VaultSecureWindow
 import com.mydrive.app.ui.vault.VaultSettingsScreen
@@ -86,6 +89,7 @@ import com.mydrive.app.ui.sync.SyncScreen
 import com.mydrive.app.ui.sync.SyncViewModel
 import com.mydrive.app.ui.theme.Copper
 import com.mydrive.app.ui.theme.Radius
+import com.mydrive.app.ui.theme.Spacing
 import com.mydrive.app.ui.trash.TrashScreen
 import com.mydrive.app.ui.trash.TrashViewModel
 import com.mydrive.app.ui.trash.TrashViewerScreen
@@ -123,6 +127,7 @@ fun AppNavHost(
         currentDestination?.route?.startsWith("trash-viewer") == true ||
         currentDestination?.route?.startsWith("editor") == true
     val isDeveloperConsole = currentDestination?.route == AppDestination.DeveloperConsole.route
+    val isSignIn = currentDestination?.route == AppDestination.SignIn.route
     val isVaultRoute = currentDestination?.route == AppDestination.HiddenPhotos.route ||
         currentDestination?.route == AppDestination.VaultSettings.route
     val showBottomBar = !isViewer && !isDeveloperConsole && currentDestination?.route in bottomDestinations.map { it.route }
@@ -263,8 +268,27 @@ fun AppNavHost(
                     onOpenSync = { navController.navigate(AppDestination.Sync.route) },
                     onOpenTelegram = { navController.navigate(AppDestination.TelegramSettings.route) },
                     onOpenDeveloperConsole = { navController.navigate(AppDestination.DeveloperConsole.route) },
-                    onOpenHiddenPhotos = { navController.navigate(AppDestination.HiddenPhotos.route) }
+                    onOpenHiddenPhotos = { navController.navigate(AppDestination.HiddenPhotos.route) },
+                    onSignIn = { navController.navigate(AppDestination.SignIn.route) }
                 )
+            }
+            composable(AppDestination.SignIn.route) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Reuses the existing sign-in/sign-up flow. It is a route of its
+                    // own so the guest gallery stays reachable behind it.
+                    AuthNavHost(authRepository = authRepository)
+                    IconButton(
+                        onClick = { navController.popBackStack() },
+                        modifier = Modifier
+                            .statusBarsPadding()
+                            .padding(Spacing.sm)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back to gallery"
+                        )
+                    }
+                }
             }
             composable(
                 route = AppDestination.MediaViewer.route,
@@ -414,7 +438,7 @@ fun AppNavHost(
                 )
                 }
             }
-            if (!isDeveloperConsole) {
+            if (!isDeveloperConsole && !isSignIn) {
                 ExtendedFloatingActionButton(
                     onClick = { navController.navigate(AppDestination.DeveloperConsole.route) },
                     modifier = Modifier

@@ -11,6 +11,15 @@ object AccountSession {
     var userId: String? = null
         private set
 
+    /**
+     * Owner id used while the app runs without an account. It never matches a
+     * server user, so nothing in the cloud catalog can be owned by it.
+     */
+    const val GUEST_OWNER_ID = "local-guest"
+
+    /** True for the local-only session, which has no cloud catalog at all. */
+    fun isGuestOwner(userId: String?): Boolean = userId == GUEST_OWNER_ID
+
     private val generation = AtomicLong(0L)
 
     fun generation(): Long = generation.get()

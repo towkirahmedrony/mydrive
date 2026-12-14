@@ -29,6 +29,12 @@ sealed class AppDestination(val route: String) {
         fun create(mediaId: String) = "trash-viewer/${Uri.encode(mediaId)}"
     }
     data object TelegramSettings : AppDestination("settings/telegram")
+
+    /**
+     * Sign-in reached from the guest gallery. Storage and backup need an account;
+     * browsing the device photos does not.
+     */
+    data object SignIn : AppDestination("signin")
     data object DeveloperConsole : AppDestination("settings/developer-console")
 
     /**

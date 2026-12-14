@@ -25,7 +25,9 @@ import kotlinx.coroutines.launch
 data class SettingsUiState(
     val profile: UserProfile,
     val preferences: BackupPreferences,
-    val telegram: TelegramSettings
+    val telegram: TelegramSettings,
+    /** False while the gallery runs without an account (guest mode). */
+    val isSignedIn: Boolean = false
 )
 
 data class TelegramSetupFormState(
@@ -68,7 +70,8 @@ class SettingsViewModel(
                 else -> UserProfile()
             },
             preferences = preferences,
-            telegram = telegram
+            telegram = telegram,
+            isSignedIn = authState is AuthState.Authenticated
         )
     }.stateIn(
         scope = viewModelScope,
@@ -80,7 +83,8 @@ class SettingsViewModel(
                 else -> UserProfile()
             },
             preferences = repository.preferences.value,
-            telegram = repository.telegram.value
+            telegram = repository.telegram.value,
+            isSignedIn = authRepository.state.value is AuthState.Authenticated
         )
     )
 

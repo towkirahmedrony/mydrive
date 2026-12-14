@@ -849,6 +849,10 @@ class MediaRepository(
                 applyAccessState()
                 return
             }
+            // A local-only (guest) owner has no server catalog: this pass scans the
+            // device, publishes it exactly like the interactive overlay pass, and
+            // stops before any remote request.
+            val localOnly = localOverlayOnly || AccountSession.isGuestOwner(ownerId)
             val now = System.currentTimeMillis()
             if (!force && !localOverlayOnly && _media.value.isNotEmpty() && now - lastRefreshAt < MIN_REFRESH_INTERVAL_MS) {
                 applyAccessState()
@@ -861,7 +865,7 @@ class MediaRepository(
             // initial load is still the paginated `created_at` load, so a cold
             // start, a new account or a new device keeps the existing behavior
             // and re-establishes the page cursor from real data.
-            val incrementalCursor = if (localOverlayOnly) null else mediaSyncCursorStore.read()
+            val incrementalCursor = if (localOnly) null else mediaSyncCursorStore.read()
             val incrementalSync = incrementalCursor != null && loadedRemoteRows.isNotEmpty()
             if (!localOverlayOnly) {
                 // Only the epoch is bumped: the last known page cursor and rows are
@@ -1007,7 +1011,7 @@ class MediaRepository(
                         _loadState.update { it.copy(isLoading = false, isRefreshing = false, isLoadingMore = false) }
                     }
                 }
-                if (localOverlayOnly) return
+                if (localOnly) return
                 if (incrementalSync && incrementalCursor != null) {
                     syncChangedRows(
                         session = session,
@@ -2944,11 +2948,19 @@ class MediaRepository(
 
         applyLocalTrash(id, remoteId, item, record?.clientUploadId, localMediaId)
 
-        val result = mediaAssetsRepository.hideMatchingAsset(
-            remoteMediaId = remoteId,
-            localMediaId = localMediaId,
-            clientUploadId = record?.clientUploadId
-        )
+        // A local-only session has no cloud catalog, so it has nothing to sync: the
+        // cloud half is skipped instead of being sent as an unauthorized request
+        // that would leave the media in the pending-retry queue and report the
+        // delete as awaiting a My Drive sync.
+        val result = if (isLocalOnlySession) {
+            HideMediaResult.Success
+        } else {
+            mediaAssetsRepository.hideMatchingAsset(
+                remoteMediaId = remoteId,
+                localMediaId = localMediaId,
+                clientUploadId = record?.clientUploadId
+            )
+        }
         when (result) {
             HideMediaResult.Success -> {
                 visibilityStore.removePendingCloudTrash(listOf(id))
@@ -3326,8 +3338,16 @@ class MediaRepository(
             append("serverPurgeResult=").append(result)
         }
 
+    /**
+     * True while the app runs without an account. Such a session has no cloud
+     * catalog, so the cloud half of an operation is a no-op for it.
+     */
+    private val isLocalOnlySession: Boolean
+        get() = AccountSession.isGuestOwner(boundUserId)
+
     /** The cloud half of Restore; the caller decides what an unconfirmed result means. */
     private suspend fun restoreCloudTrash(id: String): HideMediaResult {
+        if (isLocalOnlySession) return HideMediaResult.NotFound
         val item = lookupAnyItem(id)
         val record = syncRepository.records.value[id]
         return mediaAssetsRepository.unhideMatchingAsset(

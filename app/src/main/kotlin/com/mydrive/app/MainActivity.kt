@@ -6,14 +6,15 @@ import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mydrive.app.data.auth.AuthState
 import com.mydrive.app.data.backup.BackupDiscoveryReason
 import com.mydrive.app.data.media.MediaStoreChangeMonitor
+import com.mydrive.app.data.session.AccountSession
 import com.mydrive.app.ui.auth.AuthLoadingScreen
-import com.mydrive.app.ui.auth.AuthNavHost
 import com.mydrive.app.ui.auth.SuspendedAccountScreen
 import com.mydrive.app.ui.navigation.AppNavHost
 import com.mydrive.app.ui.session.SessionViewModel
@@ -35,7 +36,20 @@ class MainActivity : FragmentActivity() {
                 val authState by sessionViewModel.state.collectAsStateWithLifecycle()
                 when (val state = authState) {
                     AuthState.Loading -> AuthLoadingScreen()
-                    AuthState.Unauthenticated -> AuthNavHost(authRepository = app.authRepository)
+                    // No account is needed to use the app: the gallery is local. Sign
+                    // in is asked for only when storage or backup is used (Settings).
+                    AuthState.Unauthenticated -> {
+                        remember(Unit) { app.enterGuestMode() }
+                        key(AccountSession.GUEST_OWNER_ID) {
+                            AppNavHost(
+                                repository = app.mediaRepository,
+                                syncRepository = app.syncRepository,
+                                backupRepository = app.backupRepository,
+                                authRepository = app.authRepository,
+                                galleryTabStore = app.galleryTabStore
+                            )
+                        }
+                    }
                     is AuthState.Suspended -> SuspendedAccountScreen(
                         name = state.profile.displayName,
                         email = state.profile.email,

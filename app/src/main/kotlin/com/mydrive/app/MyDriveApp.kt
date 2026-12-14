@@ -36,6 +36,7 @@ import com.mydrive.app.data.repository.BackupRepository
 import com.mydrive.app.data.repository.MediaAssetsRepository
 import com.mydrive.app.data.repository.MediaRepository
 import com.mydrive.app.data.repository.SyncRepository
+import com.mydrive.app.data.session.AccountSession
 import com.mydrive.app.data.session.AccountSessionCoordinator
 import com.mydrive.app.debug.DeveloperLogDatabase
 import com.mydrive.app.debug.DeveloperLogger
@@ -213,6 +214,22 @@ class MyDriveApp : Application() {
             scope = applicationScope,
             onSignedOut = accountSessionCoordinator::onSignedOut,
             onAuthenticated = accountSessionCoordinator::onAuthenticated
+        )
+    }
+
+    /**
+     * Runs the app without an account: the photos on this device are shown by the
+     * normal gallery and nothing is uploaded. Idempotent, so the guest gallery may
+     * ask for it on every entry.
+     */
+    fun enterGuestMode() {
+        if (AccountSession.userId == AccountSession.GUEST_OWNER_ID) return
+        AccountSession.bind(AccountSession.GUEST_OWNER_ID)
+        mediaRepository.bindAccount(AccountSession.GUEST_OWNER_ID)
+        DeveloperLogger.info(
+            category = LogCategory.AUTH,
+            event = "GUEST_SESSION_BOUND",
+            message = "Local-only gallery bound; no account signed in"
         )
     }
 
