@@ -996,7 +996,7 @@ class MediaRepository(
                         // instead of showing an empty Trash that never happened.
                         if (trashScan.complete) publishTrash(trashed)
                     }
-                    if (localOverlayOnly) {
+                    if (localOnly) {
                         val cachedLibrary = composeLibrary(
                             deviceItems,
                             trashed,
@@ -1005,8 +1005,8 @@ class MediaRepository(
                             loadedRemoteRows
                         )
                         val libraryItems = mergePreservedCloudItems(cachedLibrary, deviceItems)
-                        // A MediaStore notification may only add or update: only a
-                        // pass that could see the whole device may remove rows.
+                        // A local-only pass may only add or update unless it could
+                        // see the whole device: only such a pass may remove rows.
                         publishLibrary(libraryItems, prune = authoritativeLocalRead)
                         _loadState.update { it.copy(isLoading = false, isRefreshing = false, isLoadingMore = false) }
                     }
