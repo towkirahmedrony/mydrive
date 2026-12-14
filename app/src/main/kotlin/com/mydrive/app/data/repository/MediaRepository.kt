@@ -771,17 +771,18 @@ class MediaRepository(
         return if (start != null) listOf(start) else scoped
     }
 
-    fun toggleFavorite(id: String) {
-        if (boundUserId.isNullOrBlank()) return
+    fun toggleFavorite(id: String): Boolean {
+        if (boundUserId.isNullOrBlank()) return false
         favorites.toggle(id)
         val favorite = favorites.contains(id)
         val previous = _media.value
         val updated = previous.map { item -> if (item.id == id) item.copy(isFavorite = favorite) else item }
-        if (updated == previous) return
+        if (updated == previous) return false
         _media.value = updated
         // Favorites are part of the rendered library, so the favorite state that a
         // cold start restores must include this one.
         scheduleCatalogPersist(previous, updated)
+        return true
     }
 
     fun updatePreferences(transform: (BackupPreferences) -> BackupPreferences) { _preferences.update(transform) }

@@ -5,8 +5,10 @@ import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.net.Uri
 import android.os.Build
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -69,8 +71,17 @@ class MediaViewerViewModel(
     val manageMediaRequest: StateFlow<ManageMediaAccessRequest?> = _manageMediaRequest
     private val _userMessage = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val userMessage: StateFlow<String?> = _userMessage
+    private val _pendingConsent = kotlinx.coroutines.flow.MutableStateFlow<IntentSender?>(null)
+    val pendingConsent: StateFlow<IntentSender?> = _pendingConsent
+    private var pendingConsentAction: PendingConsentAction? = null
     private var pendingDeleteCompletion: ((Int?) -> Unit)? = null
     private var manageMediaRetryId: String? = null
+
+    private sealed interface PendingConsentAction {
+        data class Rename(val itemId: String, val newName: String) : PendingConsentAction
+        data class Rotate(val itemId: String, val degrees: Float) : PendingConsentAction
+        data class MoveDelete(val itemId: String) : PendingConsentAction
+    }
 
     val uiState: StateFlow<MediaViewerUiState> = repository.media
         .map { media ->
@@ -90,7 +101,11 @@ class MediaViewerViewModel(
             )
         )
 
-    fun toggleFavorite(id: String) = repository.toggleFavorite(id)
+    fun toggleFavorite(id: String) {
+        if (!repository.toggleFavorite(id)) {
+            Toast.makeText(context, "Sign in to use favorites", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     fun shareMedia(item: MediaItem) {
         val shareUri = runCatching { Uri.parse(item.uri) }.getOrNull()
@@ -171,6 +186,60 @@ class MediaViewerViewModel(
                     "system_confirmation_required" to "true"
                 )
             )
+        }
+    }
+
+    private fun requestWriteConsent(item: MediaItem, action: PendingConsentAction): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val uri = runCatching { Uri.parse(item.uri) }.getOrNull() ?: return false
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) return false
+        val sender = runCatching {
+            MediaStore.createWriteRequest(context.contentResolver, listOf(uri))
+        }.getOrNull() ?: return false
+        pendingConsentAction = action
+        _pendingConsent.value = sender
+        return true
+    }
+
+    fun onConsentResult(approved: Boolean) {
+        _pendingConsent.value = null
+        val action = pendingConsentAction
+        pendingConsentAction = null
+        if (action == null) return
+        if (!approved) {
+            val message = when (action) {
+                is PendingConsentAction.Rename -> "Could not rename this item"
+                is PendingConsentAction.Rotate -> "Could not rotate this item"
+                is PendingConsentAction.MoveDelete -> "Copied to destination, but the original could not be deleted"
+            }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            return
+        }
+        viewModelScope.launch {
+            when (action) {
+                is PendingConsentAction.Rename -> {
+                    if (!repository.renameMedia(context, action.itemId, action.newName)) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Could not rename this item", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                is PendingConsentAction.Rotate -> {
+                    if (!repository.rotateMedia(context, action.itemId, action.degrees)) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, "Could not rotate this item", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                is PendingConsentAction.MoveDelete -> {
+                    // The system confirmation already deleted the original on
+                    // approval; a rescan drops its row and surfaces the copy.
+                    repository.refresh(force = true)
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(context, "Moved successfully", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
         }
     }
 
@@ -339,8 +408,13 @@ class MediaViewerViewModel(
         _pendingOperation.value = MediaOperation.Idle
         viewModelScope.launch {
             if (!repository.renameMedia(context, itemId, newName)) {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "Could not rename this item", Toast.LENGTH_SHORT).show()
+                val item = uiState.value.items.firstOrNull { it.id == itemId }
+                val consentRequested = item != null &&
+                    requestWriteConsent(item, PendingConsentAction.Rename(itemId, newName))
+                if (!consentRequested) {
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(context, "Could not rename this item", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
@@ -355,29 +429,43 @@ class MediaViewerViewModel(
         _pendingOperation.value = MediaOperation.Idle
         viewModelScope.launch {
             if (!repository.rotateMedia(context, itemId, degrees)) {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(context, "Could not rotate this item", Toast.LENGTH_SHORT).show()
+                val item = uiState.value.items.firstOrNull { it.id == itemId }
+                val consentRequested = item != null &&
+                    requestWriteConsent(item, PendingConsentAction.Rotate(itemId, degrees))
+                if (!consentRequested) {
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(context, "Could not rotate this item", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
     }
 
     fun setAsWallpaper(item: MediaItem) {
-        if (item.uri.isBlank()) return
+        if (item.uri.isBlank()) {
+            Toast.makeText(context, "This item is not available on this device", Toast.LENGTH_SHORT).show()
+            return
+        }
         try {
             val intent = Intent(Intent.ACTION_ATTACH_DATA).apply {
                 type = item.mimeType.ifBlank { if (item.type == MediaType.VIDEO) "video/*" else "image/*" }
                 putExtra(Intent.EXTRA_STREAM, Uri.parse(item.uri))
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(Intent.createChooser(intent, "Set as wallpaper"))
+            val chooser = Intent.createChooser(intent, "Set as wallpaper").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
         } catch (_: Exception) {
             Toast.makeText(context, "Unable to set wallpaper", Toast.LENGTH_SHORT).show()
         }
     }
 
     fun openWith(item: MediaItem) {
-        if (item.uri.isBlank()) return
+        if (item.uri.isBlank()) {
+            Toast.makeText(context, "This item is not available on this device", Toast.LENGTH_SHORT).show()
+            return
+        }
         try {
             val viewUri = Uri.parse(item.uri)
             val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -409,9 +497,36 @@ class MediaViewerViewModel(
     fun moveToDestination(itemId: String, destUri: Uri) {
         _pendingOperation.value = MediaOperation.Idle
         viewModelScope.launch {
-            val success = repository.moveMedia(context, itemId, destUri)
-            withContext(Dispatchers.Main) {
-                Toast.makeText(context, if (success) "Moved successfully" else "Move failed", Toast.LENGTH_SHORT).show()
+            val copied = repository.copyMedia(context, itemId, destUri, refreshAfter = false)
+            if (!copied) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Move failed", Toast.LENGTH_SHORT).show()
+                }
+                return@launch
+            }
+            when (val result = repository.deleteMediaWithResult(context, itemId)) {
+                DeleteMediaResult.Success, DeleteMediaResult.NotFound -> {
+                    repository.refresh(force = true)
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(context, "Moved successfully", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                is DeleteMediaResult.RequiresSystemConfirmation -> {
+                    pendingConsentAction = PendingConsentAction.MoveDelete(itemId)
+                    _pendingConsent.value = result.intentSender
+                }
+                DeleteMediaResult.RequiresManageMedia,
+                DeleteMediaResult.PermissionDenied,
+                DeleteMediaResult.Failed -> {
+                    repository.refresh(force = true)
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(
+                            context,
+                            "Copied to destination, but the original could not be deleted",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
             }
         }
     }

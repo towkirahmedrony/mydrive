@@ -202,6 +202,7 @@ fun MediaViewerScreen(
     }
 
     val deleteConfirmation by viewModel.deleteConfirmation.collectAsStateWithLifecycle()
+    val pendingConsent by viewModel.pendingConsent.collectAsStateWithLifecycle()
     val manageMediaRequest by viewModel.manageMediaRequest.collectAsStateWithLifecycle()
     val userMessage by viewModel.userMessage.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -209,6 +210,11 @@ fun MediaViewerScreen(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         viewModel.onDeleteConfirmationResult(result.resultCode == Activity.RESULT_OK)
+    }
+    val consentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onConsentResult(result.resultCode == Activity.RESULT_OK)
     }
     val manageMediaLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -219,6 +225,12 @@ fun MediaViewerScreen(
     LaunchedEffect(deleteConfirmation) {
         deleteConfirmation?.let { request ->
             deleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+        }
+    }
+
+    LaunchedEffect(pendingConsent) {
+        pendingConsent?.let { sender ->
+            consentLauncher.launch(IntentSenderRequest.Builder(sender).build())
         }
     }
 
