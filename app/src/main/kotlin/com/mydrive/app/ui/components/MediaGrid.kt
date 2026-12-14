@@ -17,8 +17,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,6 +42,7 @@ import com.mydrive.app.data.model.BackupState
 import com.mydrive.app.data.model.MediaItem
 import com.mydrive.app.ui.gallery.MediaGroup
 import com.mydrive.app.ui.theme.CardShape
+import com.mydrive.app.ui.theme.Ink
 import com.mydrive.app.ui.theme.MediaShape
 import com.mydrive.app.ui.theme.Spacing
 import com.mydrive.app.data.model.cacheVersion
@@ -68,14 +71,18 @@ fun MediaGrid(
     onLoadMore: (() -> Unit)? = null,
     selectedIds: Set<String> = emptySet(),
     selectionMode: Boolean = false,
-    onMediaLongClick: ((String) -> Unit)? = null
+    onMediaLongClick: ((String) -> Unit)? = null,
+    columns: Int = 3,
+    showGroupHeaders: Boolean = true
 ) {
     val colors = MaterialTheme.colorScheme
     val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
-    val entries = remember(groups) {
+    val entries = remember(groups, columns, showGroupHeaders) {
         buildList {
             groups.forEach { group ->
-                add(GridEntry(key = "g-${group.label}", span = 3, groupLabel = group.label))
+                if (showGroupHeaders) {
+                    add(GridEntry(key = "g-${group.label}", span = columns, groupLabel = group.label))
+                }
                 group.items.forEach { item ->
                     add(GridEntry(key = item.id, span = 1, item = item))
                 }
@@ -111,7 +118,7 @@ fun MediaGrid(
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Fixed(3),
+        columns = GridCells.Fixed(columns),
         state = gridState,
         modifier = modifier.fillMaxSize(),
         contentPadding = contentPadding,
@@ -119,7 +126,7 @@ fun MediaGrid(
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         if (header != null) {
-            item(key = "header", span = { GridItemSpan(3) }, contentType = "header") {
+            item(key = "header", span = { GridItemSpan(columns) }, contentType = "header") {
                 header()
             }
         }
@@ -133,7 +140,7 @@ fun MediaGrid(
                 )
             }
         } else if (groups.isEmpty()) {
-            item(key = "empty", span = { GridItemSpan(3) }, contentType = "empty") {
+            item(key = "empty", span = { GridItemSpan(columns) }, contentType = "empty") {
                 EmptyState(
                     title = emptyTitle,
                     message = emptyMessage,
@@ -173,7 +180,7 @@ fun MediaGrid(
                 }
             }
             if (isLoadingMore || hasNextPage) {
-                item(key = "paging-footer", span = { GridItemSpan(3) }, contentType = "footer") {
+                item(key = "paging-footer", span = { GridItemSpan(columns) }, contentType = "footer") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -198,7 +205,9 @@ fun MediaGrid(
 fun AlbumCard(
     album: AlbumFolder,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    selectionMode: Boolean = false
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
@@ -228,6 +237,22 @@ fun AlbumCard(
                 contentDescription = album.name,
                 version = album.coverVersion
             )
+            if (selectionMode && selected) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Ink.copy(alpha = 0.28f))
+                )
+                Icon(
+                    Icons.Outlined.CheckCircle,
+                    contentDescription = "Selected",
+                    tint = Copper,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(Spacing.xs)
+                        .size(22.dp)
+                )
+            }
         }
         Text(
             text = album.name,

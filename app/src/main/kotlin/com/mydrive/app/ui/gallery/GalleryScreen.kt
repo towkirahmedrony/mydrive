@@ -21,11 +21,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -47,6 +51,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mydrive.app.MyDriveApp
 import com.mydrive.app.data.backup.BackupDiscoveryReason
+import com.mydrive.app.ui.components.AppDropdownMenu
+import com.mydrive.app.ui.components.AppDropdownMenuDivider
+import com.mydrive.app.ui.components.AppDropdownMenuItem
 import com.mydrive.app.ui.components.EmptyState
 import com.mydrive.app.ui.components.HeaderIconButton
 import com.mydrive.app.ui.components.MediaGrid
@@ -66,10 +73,13 @@ import com.mydrive.app.ui.theme.Spacing
 @Composable
 fun GalleryScreen(
     viewModel: GalleryViewModel,
-    onMediaClick: (String) -> Unit
+    onMediaClick: (String) -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
+    var browsingOrderDialogOpen by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val colors = MaterialTheme.colorScheme
@@ -152,6 +162,56 @@ fun GalleryScreen(
                         if (!searchOpen) viewModel.setQuery("")
                     }
                 )
+                Box {
+                    HeaderIconButton(
+                        icon = Icons.Filled.MoreVert,
+                        contentDescription = "Photos options",
+                        onClick = { menuOpen = true }
+                    )
+                    AppDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        AppDropdownMenuItem(
+                            text = "Zoom in",
+                            enabled = state.gridColumns > 2,
+                            onClick = {
+                                menuOpen = false
+                                viewModel.zoomIn()
+                            }
+                        )
+                        AppDropdownMenuDivider()
+                        AppDropdownMenuItem(
+                            text = "Zoom out",
+                            enabled = state.gridColumns < 5,
+                            onClick = {
+                                menuOpen = false
+                                viewModel.zoomOut()
+                            }
+                        )
+                        AppDropdownMenuDivider()
+                        AppDropdownMenuItem(
+                            text = "Browsing order",
+                            onClick = {
+                                menuOpen = false
+                                browsingOrderDialogOpen = true
+                            }
+                        )
+                        AppDropdownMenuDivider()
+                        AppDropdownMenuItem(
+                            text = if (state.immersiveView) "Group view" else "Immersive view",
+                            onClick = {
+                                menuOpen = false
+                                viewModel.toggleImmersiveView()
+                            }
+                        )
+                        AppDropdownMenuDivider()
+                        AppDropdownMenuItem(
+                            text = "Settings",
+                            onClick = {
+                                menuOpen = false
+                                onOpenSettings()
+                            }
+                        )
+                    }
+                }
             }
         }
 
@@ -196,7 +256,9 @@ fun GalleryScreen(
                     emptyTitle = "No photos or videos yet",
                     emptyMessage = "Your photos and videos will appear here.",
                     contentPadding = PaddingValues(bottom = Spacing.lg),
-                    showSkeleton = true
+                    showSkeleton = true,
+                    columns = state.gridColumns,
+                    showGroupHeaders = !state.immersiveView
                 )
             }
             state.errorMessage != null && !state.hasMedia -> {
@@ -228,7 +290,9 @@ fun GalleryScreen(
                     onLoadMore = viewModel::loadMore,
                     selectedIds = state.selectedIds,
                     selectionMode = selecting,
-                    onMediaLongClick = viewModel.selection::onItemLongClick
+                    onMediaLongClick = viewModel.selection::onItemLongClick,
+                    columns = state.gridColumns,
+                    showGroupHeaders = !state.immersiveView
                 )
             }
         }
@@ -247,6 +311,48 @@ fun GalleryScreen(
         )
     }
     MediaSelectionSheets(viewModel.selection, visibleItems)
+
+    if (browsingOrderDialogOpen) {
+        AlertDialog(
+            onDismissRequest = { browsingOrderDialogOpen = false },
+            title = { Text("Browsing order", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column {
+                    BrowsingOrder.entries.forEach { order ->
+                        val label = if (order == BrowsingOrder.NEWEST_FIRST) "Newest first" else "Oldest first"
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.setBrowsingOrder(order)
+                                    browsingOrderDialogOpen = false
+                                }
+                                .padding(vertical = Spacing.xs)
+                        ) {
+                            RadioButton(
+                                selected = state.browsingOrder == order,
+                                onClick = {
+                                    viewModel.setBrowsingOrder(order)
+                                    browsingOrderDialogOpen = false
+                                }
+                            )
+                            Text(
+                                text = label,
+                                modifier = Modifier.padding(start = Spacing.xs)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { browsingOrderDialogOpen = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
 
 @Composable

@@ -33,6 +33,8 @@ data class AlbumsUiState(
     val trashCount: Int = 0,
     val trashSizeBytes: Long = 0L,
     val sort: AlbumSort = AlbumSort.RECENTLY_UPDATED,
+    val selectionMode: Boolean = false,
+    val selectedAlbumIds: Set<String> = emptySet(),
     val showCreateDialog: Boolean = false,
     val createName: String = "",
     val createError: String? = null
@@ -44,6 +46,8 @@ class AlbumsViewModel(
 
     private val query = MutableStateFlow("")
     private val sort = MutableStateFlow(AlbumSort.RECENTLY_UPDATED)
+    private val albumSelectionMode = MutableStateFlow(false)
+    private val selectedAlbumIds = MutableStateFlow<Set<String>>(emptySet())
     private val createDialog = MutableStateFlow(CreateAlbumDialogState())
 
     init {
@@ -55,12 +59,16 @@ class AlbumsViewModel(
             AlbumQuerySlice(albums, load, trash, currentQuery)
         },
         sort,
-        createDialog
-    ) { slice, currentSort, dialog ->
+        createDialog,
+        albumSelectionMode,
+        selectedAlbumIds
+    ) { slice, currentSort, dialog, currentSelectionMode, currentSelectedIds ->
         val filtered = slice.albums.filter { album ->
             slice.query.isBlank() || album.name.contains(slice.query, ignoreCase = true)
         }
         val sorted = GalleryAlbumCatalog.sortAlbums(filtered, currentSort)
+        val presentUserAlbumIds = sorted.filter { album -> album.isUserAlbum }.map { album -> album.id }.toSet()
+        val prunedSelectedIds = currentSelectedIds.intersect(presentUserAlbumIds)
         AlbumsUiState(
             query = slice.query,
             albums = sorted,
@@ -74,6 +82,8 @@ class AlbumsViewModel(
             trashCount = slice.trash.count,
             trashSizeBytes = slice.trash.totalSizeBytes,
             sort = currentSort,
+            selectionMode = currentSelectionMode,
+            selectedAlbumIds = prunedSelectedIds,
             showCreateDialog = dialog.visible,
             createName = dialog.name,
             createError = dialog.error
@@ -100,6 +110,31 @@ class AlbumsViewModel(
 
     fun setSort(value: AlbumSort) {
         sort.value = value
+    }
+
+    fun enterSelectionMode() {
+        albumSelectionMode.value = true
+    }
+
+    fun exitSelectionMode() {
+        albumSelectionMode.value = false
+        selectedAlbumIds.value = emptySet()
+    }
+
+    fun toggleAlbumSelection(id: String) {
+        val album = repository.albums.value.firstOrNull { it.id == id } ?: return
+        if (!album.isUserAlbum) return
+        selectedAlbumIds.update { current ->
+            if (id in current) current - id else current + id
+        }
+    }
+
+    fun deleteSelectedAlbums() {
+        val ids = selectedAlbumIds.value.filter { id ->
+            repository.albums.value.any { album -> album.id == id && album.isUserAlbum }
+        }
+        ids.forEach { repository.deleteAlbum(it) }
+        exitSelectionMode()
     }
 
     fun openCreateAlbum() {

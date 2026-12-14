@@ -180,7 +180,8 @@ fun AppDropdownMenuItem(
     modifier: Modifier = Modifier,
     leadingIcon: ImageVector? = null,
     showSelectedCheck: Boolean = false,
-    destructive: Boolean = false
+    destructive: Boolean = false,
+    enabled: Boolean = true
 ) {
     val colors = MaterialTheme.colorScheme
     DropdownMenuItem(
@@ -188,17 +189,22 @@ fun AppDropdownMenuItem(
             Text(
                 text = text,
                 style = MaterialTheme.typography.titleMedium,
-                color = if (destructive) colors.error else colors.onSurface
+                color = when {
+                    !enabled -> colors.onSurfaceVariant
+                    destructive -> colors.error
+                    else -> colors.onSurface
+                }
             )
         },
         onClick = onClick,
+        enabled = enabled,
         modifier = modifier.heightIn(min = 56.dp),
         leadingIcon = if (leadingIcon != null) {
             {
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
-                    tint = if (destructive) colors.error else colors.onSurfaceVariant,
+                    tint = if (enabled && destructive) colors.error else colors.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)
                 )
             }

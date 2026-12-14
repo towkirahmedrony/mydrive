@@ -3,6 +3,7 @@ package com.mydrive.app.ui.albums
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -31,11 +33,14 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +60,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mydrive.app.MyDriveApp
 import com.mydrive.app.data.album.AlbumSort
+import com.mydrive.app.data.album.GalleryAlbumCatalog
 import com.mydrive.app.data.backup.BackupDiscoveryReason
 import com.mydrive.app.ui.album.AlbumNameDialog
 import com.mydrive.app.ui.components.AlbumCard
@@ -82,11 +88,14 @@ private fun albumGridColumnCount(screenWidthDp: Int): Int = when {
 fun AlbumsScreen(
     viewModel: AlbumsViewModel,
     onAlbumClick: (String) -> Unit,
-    onTrashClick: () -> Unit
+    onTrashClick: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var sortOpen by rememberSaveable { mutableStateOf(false) }
+    var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = state.selectionMode) { viewModel.exitSelectionMode() }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val colors = MaterialTheme.colorScheme
@@ -144,58 +153,89 @@ fun AlbumsScreen(
                 .padding(horizontal = Spacing.md, vertical = Spacing.sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "Albums",
-                style = MaterialTheme.typography.headlineMedium,
-                color = colors.onBackground,
-                modifier = Modifier.weight(1f)
-            )
-            HeaderIconButton(
-                icon = if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
-                contentDescription = if (searchOpen) "Close search" else "Search albums",
-                onClick = {
-                    searchOpen = !searchOpen
-                    if (!searchOpen) viewModel.setQuery("")
-                }
-            )
-            HeaderIconButton(
-                icon = Icons.Outlined.Add,
-                contentDescription = "New album",
-                onClick = { viewModel.openCreateAlbum() }
-            )
-            Box {
+            if (state.selectionMode) {
                 HeaderIconButton(
-                    icon = Icons.Filled.MoreVert,
-                    contentDescription = "Sort albums",
-                    onClick = { sortOpen = true }
+                    icon = Icons.Outlined.Close,
+                    contentDescription = "Close selection",
+                    onClick = { viewModel.exitSelectionMode() }
                 )
-                AppDropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
-                    AppDropdownMenuItem(
-                        text = "Recently updated",
-                        showSelectedCheck = state.sort == AlbumSort.RECENTLY_UPDATED,
-                        onClick = {
-                            sortOpen = false
-                            viewModel.setSort(AlbumSort.RECENTLY_UPDATED)
-                        }
+                Text(
+                    text = "${state.selectedAlbumIds.size} selected",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = colors.onBackground,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                Text(
+                    text = "Albums",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = colors.onBackground,
+                    modifier = Modifier.weight(1f)
+                )
+                HeaderIconButton(
+                    icon = if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
+                    contentDescription = if (searchOpen) "Close search" else "Search albums",
+                    onClick = {
+                        searchOpen = !searchOpen
+                        if (!searchOpen) viewModel.setQuery("")
+                    }
+                )
+                HeaderIconButton(
+                    icon = Icons.Outlined.Add,
+                    contentDescription = "New album",
+                    onClick = { viewModel.openCreateAlbum() }
+                )
+                Box {
+                    HeaderIconButton(
+                        icon = Icons.Filled.MoreVert,
+                        contentDescription = "Sort albums",
+                        onClick = { sortOpen = true }
                     )
-                    AppDropdownMenuDivider()
-                    AppDropdownMenuItem(
-                        text = "Name",
-                        showSelectedCheck = state.sort == AlbumSort.NAME,
-                        onClick = {
-                            sortOpen = false
-                            viewModel.setSort(AlbumSort.NAME)
-                        }
-                    )
-                    AppDropdownMenuDivider()
-                    AppDropdownMenuItem(
-                        text = "Item count",
-                        showSelectedCheck = state.sort == AlbumSort.ITEM_COUNT,
-                        onClick = {
-                            sortOpen = false
-                            viewModel.setSort(AlbumSort.ITEM_COUNT)
-                        }
-                    )
+                    AppDropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
+                        AppDropdownMenuItem(
+                            text = "Recently updated",
+                            showSelectedCheck = state.sort == AlbumSort.RECENTLY_UPDATED,
+                            onClick = {
+                                sortOpen = false
+                                viewModel.setSort(AlbumSort.RECENTLY_UPDATED)
+                            }
+                        )
+                        AppDropdownMenuDivider()
+                        AppDropdownMenuItem(
+                            text = "Name",
+                            showSelectedCheck = state.sort == AlbumSort.NAME,
+                            onClick = {
+                                sortOpen = false
+                                viewModel.setSort(AlbumSort.NAME)
+                            }
+                        )
+                        AppDropdownMenuDivider()
+                        AppDropdownMenuItem(
+                            text = "Item count",
+                            showSelectedCheck = state.sort == AlbumSort.ITEM_COUNT,
+                            onClick = {
+                                sortOpen = false
+                                viewModel.setSort(AlbumSort.ITEM_COUNT)
+                            }
+                        )
+                        AppDropdownMenuDivider()
+                        AppDropdownMenuItem(
+                            text = "Select",
+                            onClick = {
+                                sortOpen = false
+                                searchOpen = false
+                                viewModel.enterSelectionMode()
+                            }
+                        )
+                        AppDropdownMenuDivider()
+                        AppDropdownMenuItem(
+                            text = "Settings",
+                            onClick = {
+                                sortOpen = false
+                                onOpenSettings()
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -208,7 +248,7 @@ fun AlbumsScreen(
             )
         }
 
-        if (searchOpen) {
+        if (searchOpen && !state.selectionMode) {
             SearchField(
                 value = state.query,
                 onValueChange = viewModel::setQuery,
@@ -277,12 +317,20 @@ fun AlbumsScreen(
                     ) { album ->
                         AlbumCard(
                             album = album,
-                            onClick = { onAlbumClick(album.id) }
+                            onClick = {
+                                if (state.selectionMode) {
+                                    viewModel.toggleAlbumSelection(album.id)
+                                } else {
+                                    onAlbumClick(album.id)
+                                }
+                            },
+                            selected = album.id in state.selectedAlbumIds,
+                            selectionMode = state.selectionMode
                         )
                     }
                 }
             }
-            if (state.query.isBlank()) {
+            if (state.query.isBlank() && !state.selectionMode) {
                 item(key = "trash-section", span = { GridItemSpan(maxLineSpan) }, contentType = "trash") {
                     TrashSection(
                         count = state.trashCount,
@@ -293,6 +341,72 @@ fun AlbumsScreen(
                 }
             }
         }
+
+        if (state.selectionMode) {
+            val deleteEnabled = state.selectedAlbumIds.isNotEmpty()
+            val deleteColor = if (deleteEnabled) colors.error else colors.onSurfaceVariant
+            Surface(color = colors.surface, modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    HorizontalDivider(thickness = 1.dp, color = colors.outlineVariant)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = Spacing.md, vertical = Spacing.md),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clickable(enabled = deleteEnabled) { showDeleteConfirm = true }
+                                .padding(horizontal = Spacing.lg, vertical = Spacing.xs)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = null,
+                                tint = deleteColor,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Text(
+                                text = "Delete",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = deleteColor,
+                                modifier = Modifier.padding(top = Spacing.xxs)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDeleteConfirm) {
+        val count = state.selectedAlbumIds.size
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = {
+                Text(
+                    text = if (count == 1) "Delete 1 album?" else "Delete $count albums?",
+                    style = MaterialTheme.typography.titleMedium
+                )
+            },
+            text = { Text(GalleryAlbumCatalog.deleteAlbumBody()) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        viewModel.deleteSelectedAlbums()
+                    }
+                ) {
+                    Text("Delete", color = colors.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     if (state.showCreateDialog) {

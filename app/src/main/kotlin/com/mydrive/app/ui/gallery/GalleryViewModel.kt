@@ -26,6 +26,10 @@ enum class GalleryFilter {
     ALL, PHOTOS, VIDEOS, FAVORITES
 }
 
+enum class BrowsingOrder {
+    NEWEST_FIRST, OLDEST_FIRST
+}
+
 data class MediaGroup(
     val label: String,
     val items: List<MediaItem>
@@ -48,7 +52,10 @@ data class GalleryUiState(
     val hasMedia: Boolean = false,
     val selectedIds: Set<String> = emptySet(),
     val selectionMode: Boolean = false,
-    val bulkProgress: BulkActionProgress = BulkActionProgress()
+    val bulkProgress: BulkActionProgress = BulkActionProgress(),
+    val browsingOrder: BrowsingOrder = BrowsingOrder.NEWEST_FIRST,
+    val gridColumns: Int = 3,
+    val immersiveView: Boolean = false
 )
 
 class GalleryViewModel(
@@ -58,6 +65,9 @@ class GalleryViewModel(
 
     private val filter = MutableStateFlow(GalleryFilter.ALL)
     private val query = MutableStateFlow("")
+    private val browsingOrder = MutableStateFlow(BrowsingOrder.NEWEST_FIRST)
+    private val gridColumns = MutableStateFlow(3)
+    private val immersiveView = MutableStateFlow(false)
 
     val selection = GallerySelectionController(
         repository = repository,
@@ -73,20 +83,26 @@ class GalleryViewModel(
         // and start a second device scan on top of the app-start one.
         refresh(force = false)
         viewModelScope.launch {
-            combine(repository.media, filter, query) { _, _, _ -> currentVisibleItems() }
+            combine(repository.media, filter, query, browsingOrder) { _, _, _, _ -> currentVisibleItems() }
                 .collect { selection.published(it) }
         }
     }
 
     val uiState: StateFlow<GalleryUiState> = combine(
-        combine(repository.media, repository.loadState, filter, query) { media, load, currentFilter, currentQuery ->
+        combine(repository.media, repository.loadState, filter, query, browsingOrder) { media, load, currentFilter, currentQuery, currentOrder ->
             val filtered = applyVisibleFilter(media, currentFilter, currentQuery)
-            val groups = MediaLibraryPaging.groupChronologically(filtered) { dateGroupLabel(it) }
+            val grouped = MediaLibraryPaging.groupChronologically(filtered) { dateGroupLabel(it) }
                 .map { (label, items) -> MediaGroup(label, items) }
+            val groups = if (currentOrder == BrowsingOrder.OLDEST_FIRST) {
+                grouped.reversed().map { group -> group.copy(items = group.items.reversed()) }
+            } else {
+                grouped
+            }
             GalleryUiState(
                 filter = currentFilter,
                 query = currentQuery,
                 groups = groups,
+                browsingOrder = currentOrder,
                 isLoading = load.isLoading,
                 isRestoring = load.isRestoring,
                 isRefreshing = load.isRefreshing,
@@ -100,8 +116,10 @@ class GalleryViewModel(
             )
         },
         selection.selection,
-        selection.progress
-    ) { base, rawSelection, progress ->
+        selection.progress,
+        gridColumns,
+        immersiveView
+    ) { base, rawSelection, progress, currentColumns, currentImmersive ->
         val pruned = MediaSelection.intersectVisible(
             rawSelection,
             MediaSelection.eligibleIdSet(base.groups.flatMap { it.items })
@@ -109,7 +127,9 @@ class GalleryViewModel(
         base.copy(
             selectedIds = pruned.selectedIds,
             selectionMode = pruned.mode,
-            bulkProgress = progress
+            bulkProgress = progress,
+            gridColumns = currentColumns,
+            immersiveView = currentImmersive
         )
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
@@ -137,6 +157,22 @@ class GalleryViewModel(
         query.update { value }
     }
 
+    fun zoomIn() {
+        gridColumns.update { (it - 1).coerceAtLeast(2) }
+    }
+
+    fun zoomOut() {
+        gridColumns.update { (it + 1).coerceAtMost(5) }
+    }
+
+    fun setBrowsingOrder(value: BrowsingOrder) {
+        browsingOrder.value = value
+    }
+
+    fun toggleImmersiveView() {
+        immersiveView.update { !it }
+    }
+
     fun permissionPermissions(): Array<String> = repository.requiredPermissions()
 
     fun onPermissionResult() {
@@ -162,8 +198,10 @@ class GalleryViewModel(
         return uiState.value.groups.flatMap { group -> group.items.map { it.id } }
     }
 
-    private fun currentVisibleItems(): List<MediaItem> =
-        applyVisibleFilter(repository.media.value, filter.value, query.value)
+    private fun currentVisibleItems(): List<MediaItem> {
+        val items = applyVisibleFilter(repository.media.value, filter.value, query.value)
+        return if (browsingOrder.value == BrowsingOrder.OLDEST_FIRST) items.reversed() else items
+    }
 
     companion object {
         fun applyVisibleFilter(

@@ -205,7 +205,8 @@ fun AppNavHost(
                     onMediaClick = { id ->
                         repository.beginViewerSession(vm.visibleItemIds())
                         navController.navigate(AppDestination.MediaViewer.create(id))
-                    }
+                    },
+                    onOpenSettings = { navController.navigate(AppDestination.Settings.route) }
                 )
             }
             composable(AppDestination.Albums.route) {
@@ -213,7 +214,8 @@ fun AppNavHost(
                 AlbumsScreen(
                     viewModel = vm,
                     onAlbumClick = { id -> navController.navigate(AppDestination.AlbumDetail.create(id)) },
-                    onTrashClick = { navController.navigate(AppDestination.Trash.route) }
+                    onTrashClick = { navController.navigate(AppDestination.Trash.route) },
+                    onOpenSettings = { navController.navigate(AppDestination.Settings.route) }
                 )
             }
             composable(AppDestination.Sync.route) {
