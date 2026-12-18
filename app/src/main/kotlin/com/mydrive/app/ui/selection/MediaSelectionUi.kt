@@ -64,6 +64,7 @@ fun MediaSelectionEffects(
     val manageMedia by controller.manageMedia.collectAsStateWithLifecycle()
     val userMessage by controller.userMessage.collectAsStateWithLifecycle()
     val pendingMove by controller.pendingMove.collectAsStateWithLifecycle()
+    val pendingCopy by controller.pendingCopy.collectAsStateWithLifecycle()
     val selection by controller.selection.collectAsStateWithLifecycle()
 
     val confirmationLauncher = rememberLauncherForActivityResult(
@@ -81,6 +82,11 @@ fun MediaSelectionEffects(
     ) { treeUri: Uri? ->
         if (treeUri != null) controller.moveToDestination(treeUri) else controller.cancelPendingMove()
     }
+    val copySafLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+        if (treeUri != null) controller.copyToDestination(treeUri) else controller.cancelPendingCopy()
+    }
 
     BackHandler(enabled = selection.mode) { controller.clearSelection() }
 
@@ -96,6 +102,9 @@ fun MediaSelectionEffects(
     }
     LaunchedEffect(pendingMove) {
         if (pendingMove) safLauncher.launch(null)
+    }
+    LaunchedEffect(pendingCopy) {
+        if (pendingCopy) copySafLauncher.launch(null)
     }
     LaunchedEffect(userMessage) {
         val message = userMessage ?: return@LaunchedEffect

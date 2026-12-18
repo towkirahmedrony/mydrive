@@ -1,15 +1,28 @@
 package com.mydrive.app.ui.album
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import android.print.PrintManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.mydrive.app.MyDriveApp
 import com.mydrive.app.data.album.AlbumMutationResult
 import com.mydrive.app.data.album.GalleryAlbumCatalog
+import com.mydrive.app.data.local.VaultItemEntity
+import com.mydrive.app.data.media.FullImageLoader
 import com.mydrive.app.data.media.MediaLibraryPaging
 import com.mydrive.app.data.model.AlbumFolder
 import com.mydrive.app.data.model.MediaItem
+import com.mydrive.app.data.model.MediaType
+import com.mydrive.app.data.model.cacheVersion
 import com.mydrive.app.data.repository.MediaRepository
+import com.mydrive.app.data.repository.RemoveFromLibraryResult
+import com.mydrive.app.data.vault.VaultCrypto
 import com.mydrive.app.ui.gallery.MediaGroup
 import com.mydrive.app.ui.selection.BulkActionProgress
 import com.mydrive.app.ui.selection.GallerySelectionController
@@ -24,6 +37,11 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.util.UUID
 
 enum class AlbumSheet {
     HIDDEN,
@@ -58,7 +76,7 @@ data class AlbumDetailUiState(
 class AlbumDetailViewModel(
     private val repository: MediaRepository,
     private val albumId: String,
-    app: Application
+    private val app: Application
 ) : ViewModel() {
 
     private val query = MutableStateFlow("")
@@ -266,16 +284,147 @@ class AlbumDetailViewModel(
      * Creates a new user album from the current selection and clears the selection.
      * Returns an error message when the name is not accepted, otherwise null.
      */
-    fun createAlbumFromSelection(name: String): String? {
+    fun createAlbumFromSelection(name: String, moveFromSource: Boolean = false): String? {
         val ids = selection.selection.value.selectedIds.toList()
         val result = repository.createAlbum(name)
         if (result !is AlbumMutationResult.Created) {
             return GalleryAlbumCatalog.nameErrorMessage(result) ?: "Could not create album"
         }
-        if (ids.isNotEmpty()) repository.addMediaToAlbum(result.albumId, ids)
+        if (ids.isNotEmpty()) {
+            if (moveFromSource) {
+                repository.moveMediaToAlbum(albumId, result.albumId, ids)
+            } else {
+                repository.addMediaToAlbum(result.albumId, ids)
+            }
+        }
         selection.clearSelection()
-        userMessage.value = "Album \"${result.name}\" created"
+        userMessage.value = if (moveFromSource) {
+            "Moved to \"${result.name}\""
+        } else {
+            "Album \"${result.name}\" created"
+        }
         return null
+    }
+
+    fun transferSelectionToAlbum(destinationId: String, copy: Boolean) {
+        val ids = selection.selection.value.selectedIds.toList()
+        if (ids.isEmpty() || destinationId == albumId) return
+        val result = if (copy) {
+            repository.addMediaToAlbum(destinationId, ids)
+        } else {
+            repository.moveMediaToAlbum(albumId, destinationId, ids)
+        }
+        val added = (result as? AlbumMutationResult.MembersChanged)?.added ?: 0
+        if (added > 0) {
+            selection.clearSelection()
+            userMessage.value = if (copy) {
+                if (added == 1) "Copied to album" else "$added items copied"
+            } else {
+                GalleryAlbumCatalog.moveToAlbumMessage(added)
+            }
+        } else {
+            userMessage.value = if (copy) "Nothing copied" else "Nothing moved"
+        }
+    }
+
+    fun hideSelected() {
+        val ids = selection.selection.value.selectedIds.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            var hidden = 0
+            ids.forEach { id ->
+                if (repository.hideFromMyDrive(id) == RemoveFromLibraryResult.Success) hidden++
+            }
+            selection.clearSelection()
+            userMessage.value = when {
+                hidden == 0 -> "Could not hide selected items"
+                hidden == ids.size && ids.size == 1 -> "Hidden from library"
+                hidden == ids.size -> "$hidden items hidden"
+                else -> "$hidden hidden, ${ids.size - hidden} failed"
+            }
+        }
+    }
+
+    fun copySelectedToClipboard() {
+        val items = selectedAlbumItems()
+        if (items.isEmpty()) return
+        val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        if (clipboard == null) {
+            userMessage.value = "Clipboard is not available"
+            return
+        }
+        val uris = items.mapNotNull { item ->
+            runCatching { Uri.parse(item.uri) }.getOrNull()?.takeIf { it.scheme == "content" }
+        }
+        if (uris.isNotEmpty()) {
+            val clip = ClipData.newUri(app.contentResolver, "My Drive media", uris.first())
+            uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+            clipboard.setPrimaryClip(clip)
+            userMessage.value = if (items.size == 1) {
+                "Copied to clipboard"
+            } else {
+                "${items.size} items copied to clipboard"
+            }
+        } else {
+            clipboard.setPrimaryClip(
+                ClipData.newPlainText("My Drive media", items.joinToString("\n") { it.filename })
+            )
+            userMessage.value = "Copied to clipboard"
+        }
+    }
+
+    fun exportSelectedPdf() {
+        val items = selectedAlbumItems().filter { it.type == MediaType.PHOTO }
+        if (items.isEmpty()) {
+            userMessage.value = "No photos to convert"
+            return
+        }
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) {
+                runCatching { createSelectionPdfFile(app, items) }.getOrNull()
+            }
+            if (file == null) {
+                userMessage.value = "Could not create PDF"
+                return@launch
+            }
+            if (!sharePdfFile(app, file)) {
+                userMessage.value = "Could not share PDF"
+            }
+        }
+    }
+
+    fun printSelected() {
+        val items = selectedAlbumItems().filter { it.type == MediaType.PHOTO }
+        if (items.isEmpty()) {
+            userMessage.value = "No photos to print"
+            return
+        }
+        val printManager = app.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+        if (printManager == null) {
+            userMessage.value = "Printing is not available"
+            return
+        }
+        printManager.print("My Drive photos", AlbumPrintAdapter(app, items), null)
+    }
+
+    fun moveSelectedToPrivateSpace() {
+        val items = selectedAlbumItems()
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            var moved = 0
+            items.forEach { item ->
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching { moveItemToPrivateSpace(item) }.getOrDefault(false)
+                }
+                if (ok) moved++
+            }
+            selection.clearSelection()
+            userMessage.value = when {
+                moved == 0 -> "Could not move to Private space"
+                moved == 1 -> "Moved to Private space"
+                else -> "$moved items moved to Private space"
+            }
+        }
     }
 
     fun showMessage(message: String) {
@@ -297,6 +446,71 @@ class AlbumDetailViewModel(
 
     fun consumeUserMessage() {
         userMessage.value = null
+    }
+
+    private fun selectedAlbumItems(): List<MediaItem> {
+        val ids = selection.selection.value.selectedIds
+        if (ids.isEmpty()) return emptyList()
+        return currentVisibleItems().filter { it.id in ids }
+    }
+
+    private suspend fun moveItemToPrivateSpace(item: MediaItem): Boolean {
+        val app = app as? MyDriveApp ?: return false
+        val localId = item.mediaStoreId.takeIf { it > 0L }
+            ?: -(kotlin.math.abs(item.id.hashCode()).toLong() + 1L)
+        val existing = app.vaultDao.findActiveByLocalMediaId(localId)
+        if (existing != null) return false
+        val stream = openStreamForVault(item, app) ?: return false
+        val vaultItemId = UUID.randomUUID().toString()
+        val result = stream.use { app.vaultCrypto.encryptToVault(vaultItemId, it) }
+        if (result !is VaultCrypto.VaultWriteResult.Success) return false
+        val now = System.currentTimeMillis()
+        val entity = VaultItemEntity(
+            vaultItemId = vaultItemId,
+            remoteMediaId = item.remoteMediaId,
+            localMediaId = localId,
+            encryptedFileName = result.fileName,
+            encryptedFileSize = result.ciphertextBytes,
+            encryptedSha256 = result.ciphertextSha256,
+            originalMimeType = item.mimeType.ifBlank {
+                if (item.type == MediaType.VIDEO) "video/*" else "image/*"
+            },
+            originalFileName = item.filename,
+            originalFileSize = item.fileSizeBytes,
+            vaultStatus = VaultItemEntity.STATUS_READY,
+            createdAt = now,
+            updatedAt = now,
+            hiddenAt = now,
+            restoredAt = null,
+            originalRemoved = false
+        )
+        val inserted = runCatching { app.vaultDao.upsert(entity) }.isSuccess
+        if (!inserted) {
+            app.vaultCrypto.deleteVaultCopy(vaultItemId)
+            return false
+        }
+        repository.hideFromMyDrive(item.id)
+        return true
+    }
+
+    private suspend fun openStreamForVault(item: MediaItem, app: MyDriveApp): InputStream? {
+        val uri = runCatching { Uri.parse(item.uri) }.getOrNull()
+        if (uri != null && (uri.scheme == "content" || uri.scheme == "file")) {
+            val stream = runCatching { app.contentResolver.openInputStream(uri) }.getOrNull()
+            if (stream != null) return stream
+        }
+        val bitmap = FullImageLoader.load(
+            context = app,
+            uriString = item.displayUri,
+            maxDimPx = 2048,
+            fallbackMediaId = item.remoteMediaId,
+            previewUri = item.thumbnailUrl,
+            sessionProvider = app.sessionProvider,
+            version = item.cacheVersion
+        ) ?: return null
+        val output = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 92, output)
+        return ByteArrayInputStream(output.toByteArray())
     }
 
     private fun currentVisibleItems(): List<MediaItem> =
