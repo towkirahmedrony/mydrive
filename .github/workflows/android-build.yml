@@ -48,26 +48,13 @@ jobs:
 
       # Build the signed Release APK using the permanent My Drive key.
       - name: Build Release APK
-        id: build
-        continue-on-error: true
         env:
           MYDRIVE_KEYSTORE_FILE: ${{ runner.temp }}/signing/mydrive-release.jks
           MYDRIVE_KEYSTORE_PASSWORD: ${{ secrets.MYDRIVE_KEYSTORE_PASSWORD }}
           MYDRIVE_KEY_ALIAS: ${{ secrets.MYDRIVE_KEY_ALIAS }}
           MYDRIVE_KEY_PASSWORD: ${{ secrets.MYDRIVE_KEY_PASSWORD }}
         run: |
-          set -o pipefail
-          ./gradlew assembleRelease --stacktrace 2>&1 | tee build.log
-
-      - name: Report build errors
-        if: steps.build.outcome == 'failure'
-        run: |
-          ERRORS=$(grep -E "^e: |^w: .*error|error:|FAILURE|What went wrong|Execution failed" build.log | head -120 || true)
-          ERRORS="${ERRORS//'%'/'%25'}"
-          ERRORS="${ERRORS//$'\r'/'%0D'}"
-          ERRORS="${ERRORS//$'\n'/'%0A'}"
-          echo "::error title=Compile errors::$ERRORS"
-          exit 1
+          ./gradlew assembleRelease --stacktrace
 
       # Locate the signed Release APK, reject unsigned/debug output, and verify
       # the package identity and signing certificate before publishing.
