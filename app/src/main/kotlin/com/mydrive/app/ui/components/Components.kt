@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
@@ -323,7 +324,10 @@ fun MediaThumb(
     onLongClick: (() -> Unit)? = null,
     selected: Boolean = false,
     selectionMode: Boolean = false,
-    showStatusOverlays: Boolean = true
+    showStatusOverlays: Boolean = true,
+    shape: Shape = MediaShape,
+    selectionBoxOnUnselected: Boolean = true,
+    dimSelected: Boolean = true
 ) {
     val clickMod = when {
         onClick != null || onLongClick != null -> Modifier.combinedClickable(
@@ -343,7 +347,7 @@ fun MediaThumb(
     }
     Box(
         modifier = modifier
-            .clip(MediaShape)
+            .clip(shape)
             .aspectRatio(1f)
             .then(clickMod)
             .semantics { contentDescription = description }
@@ -416,20 +420,22 @@ fun MediaThumb(
             }
         }
         if (selectionMode) {
-            if (selected) {
+            if (selected && dimSelected) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(Ink.copy(alpha = 0.28f))
                 )
             }
-            SelectionIndicator(
-                selected = selected,
-                isVideo = isVideo,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(Spacing.xs)
-            )
+            if (selected || selectionBoxOnUnselected) {
+                SelectionIndicator(
+                    selected = selected,
+                    isVideo = isVideo,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(Spacing.xxs)
+                )
+            }
         } else if (selected) {
             Box(
                 modifier = Modifier

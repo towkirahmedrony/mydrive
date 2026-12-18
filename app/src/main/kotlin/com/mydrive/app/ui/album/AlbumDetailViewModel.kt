@@ -262,6 +262,26 @@ class AlbumDetailViewModel(
         }
     }
 
+    /**
+     * Creates a new user album from the current selection and clears the selection.
+     * Returns an error message when the name is not accepted, otherwise null.
+     */
+    fun createAlbumFromSelection(name: String): String? {
+        val ids = selection.selection.value.selectedIds.toList()
+        val result = repository.createAlbum(name)
+        if (result !is AlbumMutationResult.Created) {
+            return GalleryAlbumCatalog.nameErrorMessage(result) ?: "Could not create album"
+        }
+        if (ids.isNotEmpty()) repository.addMediaToAlbum(result.albumId, ids)
+        selection.clearSelection()
+        userMessage.value = "Album \"${result.name}\" created"
+        return null
+    }
+
+    fun showMessage(message: String) {
+        userMessage.value = message
+    }
+
     fun setCover(mediaId: String) {
         val result = repository.setAlbumCover(albumId, mediaId)
         if (result is AlbumMutationResult.CoverChanged) {
