@@ -100,6 +100,21 @@ object MediaSelection {
         return MediaSelectionState(mode = true, selectedIds = next)
     }
 
+    /**
+     * Adds [id] to the selection without toggling it off. Used while dragging
+     * across the grid, where passing over an already selected tile must keep it
+     * selected.
+     */
+    fun add(
+        state: MediaSelectionState,
+        id: String,
+        eligibleIds: Set<String>
+    ): MediaSelectionState {
+        if (id !in eligibleIds) return state
+        if (id in state.selectedIds) return state
+        return MediaSelectionState(mode = true, selectedIds = state.selectedIds + id)
+    }
+
     fun selectAll(eligibleIds: Collection<String>): MediaSelectionState {
         val ids = eligibleIds.toSet()
         if (ids.isEmpty()) return MediaSelectionState()

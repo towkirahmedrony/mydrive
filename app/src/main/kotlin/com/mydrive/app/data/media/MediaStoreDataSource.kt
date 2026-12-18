@@ -328,6 +328,10 @@ class MediaStoreDataSource(context: Context) {
                         .orEmpty()
                         .ifBlank { "media_$mediaStoreId" }
                     val mime = if (mimeCol >= 0) it.getString(mimeCol).orEmpty() else ""
+                    // SVG files cannot be decoded into a bitmap, so they would
+                    // only render as an "Image unavailable" tile. Keep them out
+                    // of the library.
+                    if (LibraryVisibilityRules.isUnsupportedImageFormat(filename, mime)) continue
                     val size = if (sizeCol >= 0) it.getLong(sizeCol).coerceAtLeast(0L) else 0L
                     val dateAddedSec = if (addedCol >= 0) it.getLong(addedCol) else 0L
                     val dateModifiedSec = if (modifiedCol >= 0) it.getLong(modifiedCol) else 0L

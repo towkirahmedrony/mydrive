@@ -2,6 +2,8 @@ package com.mydrive.app.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,12 +27,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mydrive.app.ui.theme.Copper
@@ -72,6 +77,8 @@ fun MediaGrid(
     selectedIds: Set<String> = emptySet(),
     selectionMode: Boolean = false,
     onMediaLongClick: ((String) -> Unit)? = null,
+    /** Called for each media tile the finger passes over while dragging in selection mode. */
+    onMediaDragSelect: ((String) -> Unit)? = null,
     columns: Int = 3,
     showGroupHeaders: Boolean = true
 ) {
@@ -88,6 +95,54 @@ fun MediaGrid(
                 }
             }
         }.distinctBy { it.key }
+    }
+    val mediaKeys = remember(entries) {
+        entries.asSequence().filter { it.item != null }.mapTo(HashSet()) { it.key }
+    }
+    val currentSelectionMode by rememberUpdatedState(selectionMode)
+    val currentOnDragSelect by rememberUpdatedState(onMediaDragSelect)
+    val currentMediaKeys by rememberUpdatedState(mediaKeys)
+    // Drag-to-select: after a long press enters selection mode (or while already
+    // in it), moving the finger over other tiles adds them, like Google Photos.
+    // The gesture is observed without consuming events, so normal scrolling and
+    // taps keep working.
+    val dragSelectModifier = if (onMediaDragSelect != null) {
+        Modifier.pointerInput(gridState) {
+            val touchSlop = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val start = down.position
+                var dragging = false
+                var lastKey: String? = null
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    val position = change.position
+                    if (!currentSelectionMode) {
+                        lastKey = null
+                        dragging = false
+                        continue
+                    }
+                    if (!dragging && (position - start).getDistance() <= touchSlop) continue
+                    dragging = true
+                    val key = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                        val itemKey = info.key as? String ?: return@firstOrNull false
+                        itemKey in currentMediaKeys &&
+                            position.x >= info.offset.x &&
+                            position.x <= info.offset.x + info.size.width &&
+                            position.y >= info.offset.y &&
+                            position.y <= info.offset.y + info.size.height
+                    }?.key as? String
+                    if (key != null && key != lastKey) {
+                        lastKey = key
+                        currentOnDragSelect?.invoke(key)
+                    }
+                }
+            }
+        }
+    } else {
+        Modifier
     }
 
     LaunchedEffect(gridState, hasNextPage, isLoadingMore, onLoadMore, entries.size) {
@@ -120,7 +175,7 @@ fun MediaGrid(
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         state = gridState,
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().then(dragSelectModifier),
         contentPadding = contentPadding,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)

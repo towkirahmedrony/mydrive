@@ -62,6 +62,19 @@ class MediaSelectionTest {
     }
 
     @Test
+    fun `drag selection adds each passed tile and never deselects it`() {
+        val eligible = setOf("photo-1", "photo-2", "photo-3")
+        var state = MediaSelection.enter("photo-1", eligible)
+        state = MediaSelection.add(state, "photo-2", eligible)
+        state = MediaSelection.add(state, "photo-3", eligible)
+        state = MediaSelection.add(state, "photo-2", eligible)
+        assertEquals(setOf("photo-1", "photo-2", "photo-3"), state.selectedIds)
+        assertTrue(state.mode)
+        // Ineligible ids never enter the selection.
+        assertEquals(state, MediaSelection.add(state, "gone", eligible))
+    }
+
+    @Test
     fun `deselecting the last item exits selection mode`() {
         val eligible = setOf("a")
         var state = MediaSelection.enter("a", eligible)

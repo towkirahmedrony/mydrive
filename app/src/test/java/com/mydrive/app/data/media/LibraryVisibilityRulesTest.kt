@@ -220,6 +220,24 @@ class LibraryVisibilityRulesTest {
     }
 
     @Test
+    fun `svg images are detected by mime type filename or uri and kept out of the library`() {
+        assertTrue(LibraryVisibilityRules.isUnsupportedImageFormat("logo.svg", "image/svg+xml"))
+        assertTrue(LibraryVisibilityRules.isUnsupportedImageFormat("LOGO.SVG", ""))
+        assertTrue(LibraryVisibilityRules.isUnsupportedImageFormat("photo", "IMAGE/SVG+XML"))
+        assertTrue(LibraryVisibilityRules.isUnsupportedImageFormat("", "", "https://cdn.example/a/icon.svg?v=2"))
+        assertFalse(LibraryVisibilityRules.isUnsupportedImageFormat("photo.jpg", "image/jpeg"))
+        assertFalse(LibraryVisibilityRules.isUnsupportedImageFormat("photo.png", "image/png", "content://media/external/images/media/5"))
+        val library = listOf(
+            item("img-101", 101),
+            item("img-102", 102).copy(filename = "vector.svg", mimeType = "image/svg+xml")
+        )
+        assertEquals(listOf("img-101"), LibraryVisibilityRules.withoutUnsupported(library).map { it.id })
+        val svgRow = row("svg-row").copy(fileName = "vector.svg", mimeType = "image/svg+xml")
+        assertTrue(LibraryVisibilityRules.isUnsupportedRow(svgRow))
+        assertFalse(LibraryVisibilityRules.isUnsupportedRow(row("jpg-row")))
+    }
+
+    @Test
     fun `a queued upload of a deleted media is refused`() {
         // Test 9/Test 14: the upload gate asks the same question, so a job that was
         // already queued when the user deleted the media cannot re-upload it.

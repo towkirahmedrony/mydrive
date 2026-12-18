@@ -15,6 +15,32 @@ import com.mydrive.app.data.remote.dto.MediaAssetRow
 object LibraryVisibilityRules {
 
     /**
+     * Whether an image is in a format the gallery cannot decode (SVG).
+     *
+     * SVG files have no raster preview the app can draw, so they used to show
+     * up as an empty "Image unavailable" tile. They are kept out of the library
+     * instead.
+     */
+    fun isUnsupportedImageFormat(filename: String?, mimeType: String?, uri: String? = null): Boolean {
+        val mime = mimeType?.trim()?.lowercase().orEmpty()
+        if (mime.contains("svg")) return true
+        fun hasSvgExtension(value: String?): Boolean {
+            val path = value?.substringBefore('?')?.substringBefore('#')?.trim().orEmpty()
+            return path.endsWith(".svg", ignoreCase = true) || path.endsWith(".svgz", ignoreCase = true)
+        }
+        return hasSvgExtension(filename) || hasSvgExtension(uri)
+    }
+
+    fun isUnsupportedMedia(item: MediaItem): Boolean =
+        isUnsupportedImageFormat(item.filename, item.mimeType, item.uri)
+
+    fun isUnsupportedRow(row: MediaAssetRow): Boolean =
+        isUnsupportedImageFormat(row.fileName, row.mimeType, row.storageUrl)
+
+    fun withoutUnsupported(items: List<MediaItem>): List<MediaItem> =
+        if (items.isEmpty()) items else items.filterNot(::isUnsupportedMedia)
+
+    /**
      * The rows of one media that are not yet in the requested visibility state.
      *
      * An empty result means the media is already in that state, which makes both a

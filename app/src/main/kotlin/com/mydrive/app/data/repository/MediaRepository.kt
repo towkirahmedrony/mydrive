@@ -530,13 +530,14 @@ class MediaRepository(
         scheduleCatalogPersist(previous, visible, prune)
     }
 
-    /** Drops media the user moved to Trash, from any library being published. */
+    /** Drops media the user moved to Trash and formats the gallery cannot draw, from any library being published. */
     private fun withoutTrashedMedia(items: List<MediaItem>): List<MediaItem> {
         if (items.isEmpty()) return items
+        val supported = LibraryVisibilityRules.withoutUnsupported(items)
         val identities = visibilityStore.trashedIdentities()
-        if (identities.isEmpty()) return items
+        if (identities.isEmpty()) return supported
         return LibraryVisibilityRules.withoutTrashed(
-            items = items,
+            items = supported,
             hiddenLocalIds = visibilityStore.hiddenLocalIds(),
             trashed = identities.values
         )
@@ -1909,7 +1910,9 @@ class MediaRepository(
         // The rule itself is unchanged (`status = READY` and not hidden) — it used
         // to be enforced by the request filter, and is now enforced here as well
         // because the incremental request deliberately returns departing rows too.
-        val visibleRows = remoteRows.filter { MediaLibraryPaging.isVisibleInCatalog(it) }
+        val visibleRows = remoteRows.filter {
+            MediaLibraryPaging.isVisibleInCatalog(it) && !LibraryVisibilityRules.isUnsupportedRow(it)
+        }
         logCloudAvailability(visibleRows, remoteRows)
         val byLocalMediaId = visibleRows.mapNotNull { row ->
             row.localMediaId?.takeIf { it > 0L }?.let { it to row }

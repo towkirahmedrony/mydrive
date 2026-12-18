@@ -291,6 +291,7 @@ fun GalleryScreen(
                     selectedIds = state.selectedIds,
                     selectionMode = selecting,
                     onMediaLongClick = viewModel.selection::onItemLongClick,
+                    onMediaDragSelect = viewModel.selection::selectDuringDrag,
                     columns = state.gridColumns,
                     showGroupHeaders = !state.immersiveView
                 )

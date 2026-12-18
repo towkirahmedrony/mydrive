@@ -190,7 +190,8 @@ fun AlbumDetailScreen(
                 onLoadMore = viewModel::loadMore,
                 selectedIds = state.selectedIds,
                 selectionMode = selecting,
-                onMediaLongClick = viewModel.selection::onItemLongClick
+                onMediaLongClick = viewModel.selection::onItemLongClick,
+                onMediaDragSelect = viewModel.selection::selectDuringDrag
             )
         }
         if (selecting) {

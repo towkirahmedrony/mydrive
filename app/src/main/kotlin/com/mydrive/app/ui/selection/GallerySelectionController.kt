@@ -99,6 +99,12 @@ class GallerySelectionController(
         _selection.value = MediaSelection.toggle(_selection.value, id, eligible)
     }
 
+    /** Adds the tile under a drag gesture to the selection; never deselects. */
+    fun selectDuringDrag(id: String) {
+        val eligible = MediaSelection.eligibleIdSet(visibleItems())
+        _selection.value = MediaSelection.add(_selection.value, id, eligible)
+    }
+
     fun selectAll() {
         _selection.value = MediaSelection.selectAll(MediaSelection.eligibleIds(visibleItems()))
     }
