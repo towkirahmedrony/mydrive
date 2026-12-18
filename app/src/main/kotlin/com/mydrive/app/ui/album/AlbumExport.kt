@@ -19,6 +19,7 @@ import com.mydrive.app.MyDriveApp
 import com.mydrive.app.data.media.FullImageLoader
 import com.mydrive.app.data.model.MediaItem
 import com.mydrive.app.data.model.MediaType
+import com.mydrive.app.data.model.cacheVersion
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
