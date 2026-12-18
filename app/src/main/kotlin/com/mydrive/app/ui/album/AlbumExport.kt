@@ -160,8 +160,7 @@ internal class AlbumPrintAdapter(
         pages: Array<out PageRange>?,
         destination: ParcelFileDescriptor?,
         cancellationSignal: CancellationSignal?,
-        callback: WriteResultCallback?,
-        extras: Bundle?
+        callback: WriteResultCallback?
     ) {
         val output = destination
         if (output == null) {
