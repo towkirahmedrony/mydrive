@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,13 +59,19 @@ import com.mydrive.app.ui.components.EmptyState
 import com.mydrive.app.ui.components.HeaderIconButton
 import com.mydrive.app.ui.components.MediaGrid
 import com.mydrive.app.ui.components.SearchField
+import com.mydrive.app.ui.album.AlbumDeleteDialog
+import com.mydrive.app.ui.album.AlbumMoreSheet
+import com.mydrive.app.ui.album.AlbumMoveCopySheet
+import com.mydrive.app.ui.album.AlbumNameDialog
+import com.mydrive.app.ui.album.AlbumShareSheet
+import com.mydrive.app.ui.album.shareSelectedItems
 import com.mydrive.app.ui.permission.MediaPermissionScreen
-import com.mydrive.app.ui.selection.MediaSelectionBottomBar
 import com.mydrive.app.ui.selection.MediaSelectionEffects
 import com.mydrive.app.ui.selection.MediaSelectionProgress
 import com.mydrive.app.ui.selection.MediaSelectionSheets
 import com.mydrive.app.ui.selection.MediaSelectionSnackbarHost
-import com.mydrive.app.ui.selection.MediaSelectionTopBar
+import com.mydrive.app.ui.selection.SelectionActionBottomBar
+import com.mydrive.app.ui.selection.SelectionActionTopBar
 import kotlinx.coroutines.launch
 import com.mydrive.app.ui.theme.ChipShape
 import com.mydrive.app.ui.theme.Copper
@@ -80,12 +87,27 @@ fun GalleryScreen(
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     var browsingOrderDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var createDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var createName by rememberSaveable { mutableStateOf("") }
+    var createError by rememberSaveable { mutableStateOf<String?>(null) }
+    var createFromMove by rememberSaveable { mutableStateOf(false) }
+    var shareSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var shareCandidateIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var deleteDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var moveCopySheetOpen by rememberSaveable { mutableStateOf(false) }
+    var copyMode by rememberSaveable { mutableStateOf(false) }
+    var moreSheetOpen by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val colors = MaterialTheme.colorScheme
     val snackbarHostState = remember { SnackbarHostState() }
     val selecting = state.selectionMode
     val visibleItems = remember(state.groups) { state.groups.flatMap { it.items } }
+    val eligibleIds = remember(state.groups) {
+        com.mydrive.app.ui.selection.MediaSelection.eligibleIdSet(state.groups.flatMap { it.items })
+    }
+    val allSelected = eligibleIds.isNotEmpty() && state.selectedIds.containsAll(eligibleIds)
+    val actionsEnabled = state.selectedIds.isNotEmpty() && !state.bulkProgress.inProgress
 
     val permissionScope = rememberCoroutineScope()
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -129,6 +151,12 @@ fun GalleryScreen(
 
     MediaSelectionEffects(viewModel.selection, snackbarHostState)
 
+    LaunchedEffect(state.userMessage) {
+        val message = state.userMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        viewModel.consumeUserMessage()
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -136,10 +164,14 @@ fun GalleryScreen(
     ) {
     Column(modifier = Modifier.fillMaxSize()) {
         if (selecting) {
-            MediaSelectionTopBar(
+            SelectionActionTopBar(
                 selectedCount = state.selectedIds.size,
-                onClose = viewModel.selection::clearSelection,
-                onSelectAll = viewModel.selection::selectAll
+                allSelected = allSelected,
+                onToggleSelectAll = {
+                    if (allSelected) viewModel.selection.clearSelection()
+                    else viewModel.selection.selectAll()
+                },
+                onClose = viewModel.selection::clearSelection
             )
         } else {
             Row(
@@ -299,10 +331,21 @@ fun GalleryScreen(
         }
     }
         if (selecting) {
-            MediaSelectionBottomBar(
-                enabled = state.selectedIds.isNotEmpty() && !state.bulkProgress.inProgress,
-                onDelete = viewModel.selection::requestDeleteSelected,
-                onMove = viewModel.selection::requestMoveSelected,
+            SelectionActionBottomBar(
+                enabled = actionsEnabled,
+                onShare = {
+                    shareCandidateIds = state.selectedIds
+                    shareSheetOpen = true
+                },
+                onMove = { moveCopySheetOpen = true },
+                onCreate = {
+                    createFromMove = false
+                    createName = ""
+                    createError = null
+                    createDialogOpen = true
+                },
+                onDelete = { deleteDialogOpen = true },
+                onMore = { moreSheetOpen = true },
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
@@ -312,6 +355,120 @@ fun GalleryScreen(
         )
     }
     MediaSelectionSheets(viewModel.selection, visibleItems)
+
+    if (createDialogOpen) {
+        AlbumNameDialog(
+            title = "Create album",
+            confirmLabel = "Create",
+            value = createName,
+            error = createError,
+            onValueChange = {
+                createName = it
+                createError = null
+            },
+            onConfirm = {
+                val error = viewModel.createAlbumFromSelection(createName, createFromMove)
+                if (error != null) createError = error else createDialogOpen = false
+            },
+            onDismiss = { createDialogOpen = false }
+        )
+    }
+
+    if (deleteDialogOpen) {
+        AlbumDeleteDialog(
+            count = state.selectedIds.size,
+            onConfirm = {
+                deleteDialogOpen = false
+                if (viewModel.selection.selection.value.selectedIds.isNotEmpty()) {
+                    viewModel.selection.requestDeleteSelected()
+                    viewModel.selection.confirmDeleteSelected()
+                }
+            },
+            onDismiss = { deleteDialogOpen = false }
+        )
+    }
+
+    if (shareSheetOpen) {
+        AlbumShareSheet(
+            selectedCount = state.selectedIds.size,
+            candidates = visibleItems.filter { it.id in shareCandidateIds },
+            selectedIds = state.selectedIds,
+            onToggle = viewModel.selection::toggle,
+            onShare = {
+                val items = visibleItems.filter { it.id in state.selectedIds }
+                val error = shareSelectedItems(context, items)
+                if (error != null) {
+                    viewModel.showMessage(error)
+                } else {
+                    shareSheetOpen = false
+                    shareCandidateIds = emptySet()
+                }
+            },
+            onDismiss = {
+                shareSheetOpen = false
+                shareCandidateIds = emptySet()
+            }
+        )
+    }
+
+    if (moveCopySheetOpen) {
+        AlbumMoveCopySheet(
+            albums = state.destinationAlbums,
+            copyMode = copyMode,
+            onCopyModeChange = { copyMode = it },
+            onNewAlbum = {
+                moveCopySheetOpen = false
+                createFromMove = !copyMode
+                createName = ""
+                createError = null
+                createDialogOpen = true
+            },
+            onSelectAlbum = { destinationId ->
+                moveCopySheetOpen = false
+                viewModel.transferSelectionToAlbum(destinationId, copy = copyMode)
+            },
+            onOtherAlbums = {
+                moveCopySheetOpen = false
+                if (copyMode) viewModel.selection.requestCopySelected()
+                else viewModel.selection.requestMoveSelected()
+            },
+            onDismiss = { moveCopySheetOpen = false }
+        )
+    }
+
+    if (moreSheetOpen) {
+        AlbumMoreSheet(
+            isUserAlbum = false,
+            singleSelected = state.selectedIds.size == 1,
+            onHide = {
+                moreSheetOpen = false
+                viewModel.hideSelected()
+            },
+            onPrivate = {
+                moreSheetOpen = false
+                viewModel.moveSelectedToPrivateSpace()
+            },
+            onClipboard = {
+                moreSheetOpen = false
+                viewModel.copySelectedToClipboard()
+            },
+            onPdf = {
+                moreSheetOpen = false
+                viewModel.exportSelectedPdf()
+            },
+            onPrint = {
+                moreSheetOpen = false
+                viewModel.printSelected()
+            },
+            onSetCover = {},
+            onRemoveFromAlbum = {},
+            onSelectAll = {
+                moreSheetOpen = false
+                viewModel.selection.selectAll()
+            },
+            onDismiss = { moreSheetOpen = false }
+        )
+    }
 
     if (browsingOrderDialogOpen) {
         AlertDialog(
