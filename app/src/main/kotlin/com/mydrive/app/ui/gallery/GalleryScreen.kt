@@ -81,7 +81,8 @@ import com.mydrive.app.ui.theme.Spacing
 fun GalleryScreen(
     viewModel: GalleryViewModel,
     onMediaClick: (String) -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onSelectionModeChange: (Boolean) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var searchOpen by rememberSaveable { mutableStateOf(false) }
@@ -102,6 +103,8 @@ fun GalleryScreen(
     val colors = MaterialTheme.colorScheme
     val snackbarHostState = remember { SnackbarHostState() }
     val selecting = state.selectionMode
+    LaunchedEffect(selecting) { onSelectionModeChange(selecting) }
+    DisposableEffect(Unit) { onDispose { onSelectionModeChange(false) } }
     val visibleItems = remember(state.groups) { state.groups.flatMap { it.items } }
     val eligibleIds = remember(state.groups) {
         com.mydrive.app.ui.selection.MediaSelection.eligibleIdSet(state.groups.flatMap { it.items })
@@ -267,15 +270,13 @@ fun GalleryScreen(
             )
         }
 
-        if (!selecting) {
-            FilterRow(
-                selected = state.filter,
-                onSelect = viewModel::setFilter,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Spacing.md, vertical = Spacing.xs)
-            )
-        }
+        FilterRow(
+            selected = state.filter,
+            onSelect = viewModel::setFilter,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Spacing.md, vertical = Spacing.xs)
+        )
 
         when {
             // Existing content, or a catalog still being restored, always wins over
