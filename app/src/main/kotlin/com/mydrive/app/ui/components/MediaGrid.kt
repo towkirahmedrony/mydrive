@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -81,7 +82,10 @@ fun MediaGrid(
     /** Called for each media tile the finger passes over while dragging in selection mode. */
     onMediaDragSelect: ((String) -> Unit)? = null,
     columns: Int = 3,
-    showGroupHeaders: Boolean = true
+    showGroupHeaders: Boolean = true,
+    tileShape: Shape = MediaShape,
+    selectionBoxOnUnselected: Boolean = true,
+    dimSelection: Boolean = true
 ) {
     val colors = MaterialTheme.colorScheme
     val gridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
@@ -241,7 +245,10 @@ fun MediaGrid(
                         onClick = { onMediaClick(item.id) },
                         onLongClick = onMediaLongClick?.let { handler -> { handler(item.id) } },
                         selected = item.id in selectedIds,
-                        selectionMode = selectionMode
+                        selectionMode = selectionMode,
+                        shape = tileShape,
+                        selectionBoxOnUnselected = selectionBoxOnUnselected,
+                        dimSelected = dimSelection
                     )
                 } else {
                     Text(

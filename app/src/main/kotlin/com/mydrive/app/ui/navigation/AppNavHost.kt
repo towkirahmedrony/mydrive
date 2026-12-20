@@ -27,7 +27,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -115,7 +118,10 @@ fun AppNavHost(
     val isDeveloperConsole = currentDestination?.route == AppDestination.DeveloperConsole.route
     val isVaultRoute = currentDestination?.route == AppDestination.HiddenPhotos.route ||
         currentDestination?.route == AppDestination.VaultSettings.route
-    val showBottomBar = !isViewer && !isDeveloperConsole && currentDestination?.route in bottomDestinations.map { it.route }
+    var gallerySelecting by remember { mutableStateOf(false) }
+    val isPhotos = currentDestination?.route == AppDestination.Photos.route
+    val showBottomBar = !isViewer && !isDeveloperConsole && !(isPhotos && gallerySelecting) &&
+        currentDestination?.route in bottomDestinations.map { it.route }
     val colors = MaterialTheme.colorScheme
     val permissionScope = rememberCoroutineScope()
     val loadState by repository.loadState.collectAsStateWithLifecycle()
@@ -206,7 +212,8 @@ fun AppNavHost(
                         repository.beginViewerSession(vm.visibleItemIds())
                         navController.navigate(AppDestination.MediaViewer.create(id))
                     },
-                    onOpenSettings = { navController.navigate(AppDestination.Settings.route) }
+                    onOpenSettings = { navController.navigate(AppDestination.Settings.route) },
+                    onSelectionModeChange = { gallerySelecting = it }
                 )
             }
             composable(AppDestination.Albums.route) {

@@ -22,7 +22,8 @@ data class MediaSelectionState(
 
 enum class BulkActionKind {
     DELETE,
-    MOVE
+    MOVE,
+    COPY
 }
 
 data class BulkActionProgress(
@@ -37,6 +38,7 @@ data class BulkActionProgress(
             val verb = when (kind) {
                 BulkActionKind.DELETE -> "Deleting"
                 BulkActionKind.MOVE -> "Moving"
+                BulkActionKind.COPY -> "Copying"
             }
             return "$verb $total ${if (total == 1) "item" else "items"}…"
         }

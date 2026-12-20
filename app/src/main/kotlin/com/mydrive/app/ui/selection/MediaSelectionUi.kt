@@ -51,6 +51,7 @@ import com.mydrive.app.data.model.MediaItem
 import com.mydrive.app.ui.theme.Copper
 import com.mydrive.app.ui.theme.Ink
 import com.mydrive.app.ui.theme.Ivory
+import com.mydrive.app.ui.theme.SelectBlue
 import com.mydrive.app.ui.theme.Spacing
 import com.mydrive.app.ui.trash.TrashActionSheet
 
@@ -63,6 +64,7 @@ fun MediaSelectionEffects(
     val manageMedia by controller.manageMedia.collectAsStateWithLifecycle()
     val userMessage by controller.userMessage.collectAsStateWithLifecycle()
     val pendingMove by controller.pendingMove.collectAsStateWithLifecycle()
+    val pendingCopy by controller.pendingCopy.collectAsStateWithLifecycle()
     val selection by controller.selection.collectAsStateWithLifecycle()
 
     val confirmationLauncher = rememberLauncherForActivityResult(
@@ -80,6 +82,11 @@ fun MediaSelectionEffects(
     ) { treeUri: Uri? ->
         if (treeUri != null) controller.moveToDestination(treeUri) else controller.cancelPendingMove()
     }
+    val copySafLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+        if (treeUri != null) controller.copyToDestination(treeUri) else controller.cancelPendingCopy()
+    }
 
     BackHandler(enabled = selection.mode) { controller.clearSelection() }
 
@@ -95,6 +102,9 @@ fun MediaSelectionEffects(
     }
     LaunchedEffect(pendingMove) {
         if (pendingMove) safLauncher.launch(null)
+    }
+    LaunchedEffect(pendingCopy) {
+        if (pendingCopy) copySafLauncher.launch(null)
     }
     LaunchedEffect(userMessage) {
         val message = userMessage ?: return@LaunchedEffect
@@ -240,9 +250,10 @@ fun SelectionIndicator(
         isVideo -> "Select video"
         else -> "Select photo"
     }
+    val boxShape = RoundedCornerShape(6.dp)
     Box(
         modifier = modifier
-            .size(22.dp)
+            .size(24.dp)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center
     ) {
@@ -250,25 +261,25 @@ fun SelectionIndicator(
             Box(
                 modifier = Modifier
                     .size(22.dp)
-                    .clip(CircleShape)
-                    .background(Copper)
-                    .border(1.dp, Color.White.copy(alpha = 0.92f), CircleShape),
+                    .clip(boxShape)
+                    .background(SelectBlue)
+                    .border(1.5.dp, Color.White, boxShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Check,
                     contentDescription = description,
-                    tint = Ink,
-                    modifier = Modifier.size(14.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(15.dp)
                 )
             }
         } else {
             Box(
                 modifier = Modifier
-                    .size(20.dp)
-                    .clip(CircleShape)
-                    .background(Ink.copy(alpha = 0.28f))
-                    .border(1.5.dp, Color.White.copy(alpha = 0.92f), CircleShape)
+                    .size(22.dp)
+                    .clip(boxShape)
+                    .background(Ink.copy(alpha = 0.18f))
+                    .border(1.5.dp, Color.White, boxShape)
             )
         }
     }

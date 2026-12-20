@@ -1,19 +1,33 @@
 package com.mydrive.app.ui.album
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import android.print.PrintManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.mydrive.app.MyDriveApp
 import com.mydrive.app.data.album.AlbumMutationResult
 import com.mydrive.app.data.album.GalleryAlbumCatalog
+import com.mydrive.app.data.local.VaultItemEntity
+import com.mydrive.app.data.media.FullImageLoader
 import com.mydrive.app.data.media.MediaLibraryPaging
 import com.mydrive.app.data.model.AlbumFolder
 import com.mydrive.app.data.model.MediaItem
+import com.mydrive.app.data.model.MediaType
+import com.mydrive.app.data.model.cacheVersion
 import com.mydrive.app.data.repository.MediaRepository
+import com.mydrive.app.data.repository.RemoveFromLibraryResult
+import com.mydrive.app.data.vault.VaultCrypto
 import com.mydrive.app.ui.gallery.MediaGroup
 import com.mydrive.app.ui.selection.BulkActionProgress
 import com.mydrive.app.ui.selection.GallerySelectionController
 import com.mydrive.app.ui.selection.MediaSelection
+import com.mydrive.app.ui.selection.MediaSelectionActions
 import com.mydrive.app.ui.util.dateGroupLabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +38,11 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.util.UUID
 
 enum class AlbumSheet {
     HIDDEN,
@@ -58,7 +77,7 @@ data class AlbumDetailUiState(
 class AlbumDetailViewModel(
     private val repository: MediaRepository,
     private val albumId: String,
-    app: Application
+    private val app: Application
 ) : ViewModel() {
 
     private val query = MutableStateFlow("")
@@ -75,6 +94,15 @@ class AlbumDetailViewModel(
         app = app,
         scope = viewModelScope,
         visibleItems = { currentVisibleItems() }
+    )
+
+    private val actions = MediaSelectionActions(
+        repository = repository,
+        app = app,
+        scope = viewModelScope,
+        selection = selection,
+        selectedItems = { selectedAlbumItems() },
+        onMessage = { userMessage.value = it }
     )
 
     init {
@@ -262,6 +290,67 @@ class AlbumDetailViewModel(
         }
     }
 
+    /**
+     * Creates a new user album from the current selection and clears the selection.
+     * Returns an error message when the name is not accepted, otherwise null.
+     */
+    fun createAlbumFromSelection(name: String, moveFromSource: Boolean = false): String? {
+        val ids = selection.selection.value.selectedIds.toList()
+        val result = repository.createAlbum(name)
+        if (result !is AlbumMutationResult.Created) {
+            return GalleryAlbumCatalog.nameErrorMessage(result) ?: "Could not create album"
+        }
+        if (ids.isNotEmpty()) {
+            if (moveFromSource) {
+                repository.moveMediaToAlbum(albumId, result.albumId, ids)
+            } else {
+                repository.addMediaToAlbum(result.albumId, ids)
+            }
+        }
+        selection.clearSelection()
+        userMessage.value = if (moveFromSource) {
+            "Moved to \"${result.name}\""
+        } else {
+            "Album \"${result.name}\" created"
+        }
+        return null
+    }
+
+    fun transferSelectionToAlbum(destinationId: String, copy: Boolean) {
+        val ids = selection.selection.value.selectedIds.toList()
+        if (ids.isEmpty() || destinationId == albumId) return
+        val result = if (copy) {
+            repository.addMediaToAlbum(destinationId, ids)
+        } else {
+            repository.moveMediaToAlbum(albumId, destinationId, ids)
+        }
+        val added = (result as? AlbumMutationResult.MembersChanged)?.added ?: 0
+        if (added > 0) {
+            selection.clearSelection()
+            userMessage.value = if (copy) {
+                if (added == 1) "Copied to album" else "$added items copied"
+            } else {
+                GalleryAlbumCatalog.moveToAlbumMessage(added)
+            }
+        } else {
+            userMessage.value = if (copy) "Nothing copied" else "Nothing moved"
+        }
+    }
+
+    fun hideSelected() = actions.hideSelected()
+
+    fun copySelectedToClipboard() = actions.copySelectedToClipboard()
+
+    fun exportSelectedPdf() = actions.exportSelectedPdf()
+
+    fun printSelected() = actions.printSelected()
+
+    fun moveSelectedToPrivateSpace() = actions.moveSelectedToPrivateSpace()
+
+    fun showMessage(message: String) {
+        userMessage.value = message
+    }
+
     fun setCover(mediaId: String) {
         val result = repository.setAlbumCover(albumId, mediaId)
         if (result is AlbumMutationResult.CoverChanged) {
@@ -277,6 +366,12 @@ class AlbumDetailViewModel(
 
     fun consumeUserMessage() {
         userMessage.value = null
+    }
+
+    private fun selectedAlbumItems(): List<MediaItem> {
+        val ids = selection.selection.value.selectedIds
+        if (ids.isEmpty()) return emptyList()
+        return currentVisibleItems().filter { it.id in ids }
     }
 
     private fun currentVisibleItems(): List<MediaItem> =

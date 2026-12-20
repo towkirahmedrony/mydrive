@@ -1,22 +1,37 @@
 package com.mydrive.app.ui.album
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.PlaylistRemove
-import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,6 +42,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mydrive.app.ui.components.AppDropdownMenu
@@ -35,13 +58,13 @@ import com.mydrive.app.ui.components.AppDropdownMenuItem
 import com.mydrive.app.ui.components.HeaderIconButton
 import com.mydrive.app.ui.components.MediaGrid
 import com.mydrive.app.ui.components.SearchField
-import com.mydrive.app.ui.selection.MediaSelectionBottomBar
+import com.mydrive.app.ui.selection.MediaSelection
 import com.mydrive.app.ui.selection.MediaSelectionEffects
 import com.mydrive.app.ui.selection.MediaSelectionProgress
 import com.mydrive.app.ui.selection.MediaSelectionSheets
 import com.mydrive.app.ui.selection.MediaSelectionSnackbarHost
-import com.mydrive.app.ui.selection.MediaSelectionTopBar
-import com.mydrive.app.ui.selection.SelectionActionButton
+import com.mydrive.app.ui.selection.SelectionActionBottomBar
+import com.mydrive.app.ui.selection.SelectionActionTopBar
 import com.mydrive.app.ui.theme.Spacing
 
 @Composable
@@ -52,13 +75,28 @@ fun AlbumDetailScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val title = state.album?.name ?: "Album"
-    val count = state.album?.mediaCount ?: 0
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var menuOpen by rememberSaveable { mutableStateOf(false) }
+    var createDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var createName by rememberSaveable { mutableStateOf("") }
+    var createError by rememberSaveable { mutableStateOf<String?>(null) }
+    var createFromMove by rememberSaveable { mutableStateOf(false) }
+    var shareSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var shareCandidateIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var deleteDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var moveCopySheetOpen by rememberSaveable { mutableStateOf(false) }
+    var copyMode by rememberSaveable { mutableStateOf(false) }
+    var moreSheetOpen by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val selecting = state.selectionMode
     val visibleItems = remember(state.groups) { state.groups.flatMap { it.items } }
+    val eligibleIds = remember(state.groups) {
+        MediaSelection.eligibleIdSet(state.groups.flatMap { it.items })
+    }
+    val allSelected = eligibleIds.isNotEmpty() && state.selectedIds.containsAll(eligibleIds)
+    val actionsEnabled = state.selectedIds.isNotEmpty() && !state.bulkProgress.inProgress
 
     MediaSelectionEffects(viewModel.selection, snackbarHostState)
 
@@ -78,16 +116,20 @@ fun AlbumDetailScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             if (selecting) {
-                MediaSelectionTopBar(
+                SelectionActionTopBar(
                     selectedCount = state.selectedIds.size,
-                    onClose = viewModel.selection::clearSelection,
-                    onSelectAll = viewModel.selection::selectAll
+                    allSelected = allSelected,
+                    onToggleSelectAll = {
+                        if (allSelected) viewModel.selection.clearSelection()
+                        else viewModel.selection.selectAll()
+                    },
+                    onClose = viewModel.selection::clearSelection
                 )
             } else {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+                        .padding(horizontal = Spacing.xs, vertical = Spacing.xxs),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     HeaderIconButton(
@@ -95,25 +137,21 @@ fun AlbumDetailScreen(
                         contentDescription = "Back",
                         onClick = onBack
                     )
-                    Column(
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f)
-                            .padding(start = Spacing.md)
-                    ) {
-                        Text(title, style = MaterialTheme.typography.headlineMedium, color = colors.onBackground)
-                        Text(
-                            "$count ${if (count == 1) "item" else "items"}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.onSurfaceVariant
-                        )
-                    }
+                            .padding(start = Spacing.xs)
+                    )
                     HeaderIconButton(
-                        icon = if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
-                        contentDescription = if (searchOpen) "Close search" else "Search album",
-                        onClick = {
-                            searchOpen = !searchOpen
-                            if (!searchOpen) viewModel.setQuery("")
-                        }
+                        icon = Icons.Outlined.CheckCircle,
+                        contentDescription = "Select all",
+                        onClick = viewModel.selection::selectAll
                     )
                     Box {
                         HeaderIconButton(
@@ -122,6 +160,15 @@ fun AlbumDetailScreen(
                             onClick = { menuOpen = true }
                         )
                         AppDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            AppDropdownMenuItem(
+                                text = if (searchOpen) "Close search" else "Search in album",
+                                onClick = {
+                                    menuOpen = false
+                                    searchOpen = !searchOpen
+                                    if (!searchOpen) viewModel.setQuery("")
+                                }
+                            )
+                            AppDropdownMenuDivider()
                             if (state.isUserAlbum) {
                                 AppDropdownMenuItem(
                                     text = "Rename",
@@ -148,7 +195,7 @@ fun AlbumDetailScreen(
                                     }
                                 )
                             }
-                            if (selecting.not() && state.groups.isNotEmpty() && state.isUserAlbum) {
+                            if (state.groups.isNotEmpty() && state.isUserAlbum) {
                                 AppDropdownMenuDivider()
                                 AppDropdownMenuItem(
                                     text = "Organize",
@@ -184,52 +231,38 @@ fun AlbumDetailScreen(
                 },
                 emptyActionLabel = if (state.query.isBlank() && state.isUserAlbum) "Add photos/videos" else null,
                 onEmptyAction = if (state.query.isBlank() && state.isUserAlbum) viewModel::openAddMedia else null,
-                contentPadding = PaddingValues(bottom = if (selecting) 112.dp else Spacing.lg),
+                contentPadding = PaddingValues(bottom = if (selecting) 96.dp else Spacing.lg),
                 isLoadingMore = state.isLoadingMore,
                 hasNextPage = state.hasNextPage,
                 onLoadMore = viewModel::loadMore,
                 selectedIds = state.selectedIds,
                 selectionMode = selecting,
                 onMediaLongClick = viewModel.selection::onItemLongClick,
-                onMediaDragSelect = viewModel.selection::selectDuringDrag
+                onMediaDragSelect = viewModel.selection::selectDuringDrag,
+                columns = 4,
+                showGroupHeaders = false,
+                tileShape = RoundedCornerShape(2.dp),
+                selectionBoxOnUnselected = false,
+                dimSelection = false
             )
         }
         if (selecting) {
-            MediaSelectionBottomBar(
-                enabled = state.selectedIds.isNotEmpty() && !state.bulkProgress.inProgress,
-                onDelete = viewModel.selection::requestDeleteSelected,
-                onMove = {
-                    if (state.isUserAlbum && state.destinationAlbums.isNotEmpty()) {
-                        viewModel.requestMoveToAlbum()
-                    } else {
-                        viewModel.selection.requestMoveSelected()
-                    }
+            SelectionActionBottomBar(
+                enabled = actionsEnabled,
+                onShare = {
+                    shareCandidateIds = state.selectedIds
+                    shareSheetOpen = true
                 },
-                modifier = Modifier.align(Alignment.BottomCenter),
-                extraAction = if (state.isUserAlbum) {
-                    {
-                        if (state.selectedIds.size == 1) {
-                            SelectionActionButton(
-                                icon = Icons.Outlined.Image,
-                                label = "Cover",
-                                enabled = !state.bulkProgress.inProgress,
-                                onClick = {
-                                    state.selectedIds.firstOrNull()?.let(viewModel::setCover)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        SelectionActionButton(
-                            icon = Icons.Outlined.PlaylistRemove,
-                            label = "Remove",
-                            enabled = state.selectedIds.isNotEmpty() && !state.bulkProgress.inProgress,
-                            onClick = viewModel::requestRemoveSelected,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                } else {
-                    null
-                }
+                onMove = { moveCopySheetOpen = true },
+                onCreate = {
+                    createFromMove = false
+                    createName = ""
+                    createError = null
+                    createDialogOpen = true
+                },
+                onDelete = { deleteDialogOpen = true },
+                onMore = { moreSheetOpen = true },
+                modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
         MediaSelectionSnackbarHost(
@@ -238,6 +271,126 @@ fun AlbumDetailScreen(
         )
     }
     MediaSelectionSheets(viewModel.selection, visibleItems)
+
+    if (createDialogOpen) {
+        AlbumNameDialog(
+            title = "Create album",
+            confirmLabel = "Create",
+            value = createName,
+            error = createError,
+            onValueChange = {
+                createName = it
+                createError = null
+            },
+            onConfirm = {
+                val error = viewModel.createAlbumFromSelection(createName, createFromMove)
+                if (error != null) createError = error else createDialogOpen = false
+            },
+            onDismiss = { createDialogOpen = false }
+        )
+    }
+
+    if (deleteDialogOpen) {
+        AlbumDeleteDialog(
+            count = state.selectedIds.size,
+            onConfirm = {
+                deleteDialogOpen = false
+                if (viewModel.selection.selection.value.selectedIds.isNotEmpty()) {
+                    viewModel.selection.requestDeleteSelected()
+                    viewModel.selection.confirmDeleteSelected()
+                }
+            },
+            onDismiss = { deleteDialogOpen = false }
+        )
+    }
+
+    if (shareSheetOpen) {
+        AlbumShareSheet(
+            selectedCount = state.selectedIds.size,
+            candidates = visibleItems.filter { it.id in shareCandidateIds },
+            selectedIds = state.selectedIds,
+            onToggle = viewModel.selection::toggle,
+            onShare = {
+                val items = visibleItems.filter { it.id in state.selectedIds }
+                val error = shareSelectedItems(context, items)
+                if (error != null) {
+                    viewModel.showMessage(error)
+                } else {
+                    shareSheetOpen = false
+                    shareCandidateIds = emptySet()
+                }
+            },
+            onDismiss = {
+                shareSheetOpen = false
+                shareCandidateIds = emptySet()
+            }
+        )
+    }
+
+    if (moveCopySheetOpen) {
+        AlbumMoveCopySheet(
+            albums = state.destinationAlbums,
+            copyMode = copyMode,
+            onCopyModeChange = { copyMode = it },
+            onNewAlbum = {
+                moveCopySheetOpen = false
+                createFromMove = !copyMode
+                createName = ""
+                createError = null
+                createDialogOpen = true
+            },
+            onSelectAlbum = { destinationId ->
+                moveCopySheetOpen = false
+                viewModel.transferSelectionToAlbum(destinationId, copy = copyMode)
+            },
+            onOtherAlbums = {
+                moveCopySheetOpen = false
+                if (copyMode) viewModel.selection.requestCopySelected()
+                else viewModel.selection.requestMoveSelected()
+            },
+            onDismiss = { moveCopySheetOpen = false }
+        )
+    }
+
+    if (moreSheetOpen) {
+        AlbumMoreSheet(
+            isUserAlbum = state.isUserAlbum,
+            singleSelected = state.selectedIds.size == 1,
+            onHide = {
+                moreSheetOpen = false
+                viewModel.hideSelected()
+            },
+            onPrivate = {
+                moreSheetOpen = false
+                viewModel.moveSelectedToPrivateSpace()
+            },
+            onClipboard = {
+                moreSheetOpen = false
+                viewModel.copySelectedToClipboard()
+            },
+            onPdf = {
+                moreSheetOpen = false
+                viewModel.exportSelectedPdf()
+            },
+            onPrint = {
+                moreSheetOpen = false
+                viewModel.printSelected()
+            },
+            onSetCover = {
+                moreSheetOpen = false
+                state.selectedIds.firstOrNull()?.let(viewModel::setCover)
+            },
+            onRemoveFromAlbum = {
+                moreSheetOpen = false
+                viewModel.requestRemoveSelected()
+            },
+            onSelectAll = {
+                moreSheetOpen = false
+                viewModel.selection.selectAll()
+            },
+            onDismiss = { moreSheetOpen = false }
+        )
+    }
 
     when (state.sheet) {
         AlbumSheet.RENAME -> AlbumNameDialog(

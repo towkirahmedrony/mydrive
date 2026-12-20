@@ -66,6 +66,9 @@ class GallerySelectionController(
     private val _pendingMove = MutableStateFlow(false)
     val pendingMove: StateFlow<Boolean> = _pendingMove
 
+    private val _pendingCopy = MutableStateFlow(false)
+    val pendingCopy: StateFlow<Boolean> = _pendingCopy
+
     private var manageMediaRetryId: String? = null
     private var trashCounts = BulkItemCounts()
     private var trashSucceeded = ArrayList<String>()
@@ -113,6 +116,7 @@ class GallerySelectionController(
         _selection.value = MediaSelection.exit()
         _sheet.value = GallerySelectionSheet.Hidden
         _pendingMove.value = false
+        _pendingCopy.value = false
     }
 
     fun requestDeleteSelected() {
@@ -145,6 +149,48 @@ class GallerySelectionController(
 
     fun cancelPendingMove() {
         _pendingMove.value = false
+    }
+
+    fun requestCopySelected() {
+        if (_selection.value.selectedIds.isEmpty() || _progress.value.inProgress) return
+        _pendingCopy.value = true
+    }
+
+    fun cancelPendingCopy() {
+        _pendingCopy.value = false
+    }
+
+    fun copyToDestination(destUri: Uri) {
+        _pendingCopy.value = false
+        val ids = _selection.value.selectedIds.toList()
+        if (ids.isEmpty()) return
+        scope.launch {
+            val succeededIds = ArrayList<String>()
+            var failed = 0
+            withContext(Dispatchers.IO) {
+                ids.forEachIndexed { index, id ->
+                    _progress.value = BulkActionProgress(
+                        inProgress = true,
+                        kind = BulkActionKind.COPY,
+                        processed = index,
+                        total = ids.size
+                    )
+                    val ok = repository.copyMedia(context, id, destUri, refreshAfter = false)
+                    if (ok) succeededIds.add(id) else failed++
+                }
+                repository.refresh(force = true)
+            }
+            _progress.value = BulkActionProgress()
+            if (succeededIds.isNotEmpty()) {
+                _selection.value = MediaSelection.minus(_selection.value, succeededIds)
+            }
+            if (_selection.value.selectedIds.isEmpty()) clearSelection()
+            _userMessage.value = when {
+                failed == 0 -> if (succeededIds.size == 1) "Copied successfully" else "${succeededIds.size} items copied"
+                succeededIds.isEmpty() -> if (failed == 1) "Copy failed" else "$failed items could not be copied"
+                else -> "${succeededIds.size} copied, $failed failed"
+            }
+        }
     }
 
     fun moveToDestination(destUri: Uri) {

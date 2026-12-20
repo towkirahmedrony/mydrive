@@ -4,13 +4,17 @@ import android.app.Application
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.mydrive.app.data.album.AlbumMutationResult
+import com.mydrive.app.data.album.GalleryAlbumCatalog
 import com.mydrive.app.data.media.MediaLibraryPaging
+import com.mydrive.app.data.model.AlbumFolder
 import com.mydrive.app.data.model.MediaItem
 import com.mydrive.app.data.model.MediaType
 import com.mydrive.app.data.repository.MediaRepository
 import com.mydrive.app.ui.selection.BulkActionProgress
 import com.mydrive.app.ui.selection.GallerySelectionController
 import com.mydrive.app.ui.selection.MediaSelection
+import com.mydrive.app.ui.selection.MediaSelectionActions
 import com.mydrive.app.ui.util.dateGroupLabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,12 +59,14 @@ data class GalleryUiState(
     val bulkProgress: BulkActionProgress = BulkActionProgress(),
     val browsingOrder: BrowsingOrder = BrowsingOrder.NEWEST_FIRST,
     val gridColumns: Int = 3,
-    val immersiveView: Boolean = false
+    val immersiveView: Boolean = false,
+    val destinationAlbums: List<AlbumFolder> = emptyList(),
+    val userMessage: String? = null
 )
 
 class GalleryViewModel(
     private val repository: MediaRepository,
-    app: Application
+    private val app: Application
 ) : ViewModel() {
 
     private val filter = MutableStateFlow(GalleryFilter.ALL)
@@ -68,12 +74,22 @@ class GalleryViewModel(
     private val browsingOrder = MutableStateFlow(BrowsingOrder.NEWEST_FIRST)
     private val gridColumns = MutableStateFlow(3)
     private val immersiveView = MutableStateFlow(false)
+    private val userMessage = MutableStateFlow<String?>(null)
 
     val selection = GallerySelectionController(
         repository = repository,
         app = app,
         scope = viewModelScope,
         visibleItems = { currentVisibleItems() }
+    )
+
+    private val actions = MediaSelectionActions(
+        repository = repository,
+        app = app,
+        scope = viewModelScope,
+        selection = selection,
+        selectedItems = { selectedVisibleItems() },
+        onMessage = { userMessage.value = it }
     )
 
     init {
@@ -89,47 +105,56 @@ class GalleryViewModel(
     }
 
     val uiState: StateFlow<GalleryUiState> = combine(
-        combine(repository.media, repository.loadState, filter, query, browsingOrder) { media, load, currentFilter, currentQuery, currentOrder ->
-            val filtered = applyVisibleFilter(media, currentFilter, currentQuery)
-            val grouped = MediaLibraryPaging.groupChronologically(filtered) { dateGroupLabel(it) }
-                .map { (label, items) -> MediaGroup(label, items) }
-            val groups = if (currentOrder == BrowsingOrder.OLDEST_FIRST) {
-                grouped.reversed().map { group -> group.copy(items = group.items.reversed()) }
-            } else {
-                grouped
-            }
-            GalleryUiState(
-                filter = currentFilter,
-                query = currentQuery,
-                groups = groups,
-                browsingOrder = currentOrder,
-                isLoading = load.isLoading,
-                isRestoring = load.isRestoring,
-                isRefreshing = load.isRefreshing,
-                isLoadingMore = load.isLoadingMore,
-                hasNextPage = load.hasNextPage,
-                needsPermission = load.needsPermission,
-                permissionDenied = load.permissionDenied,
-                accessPartial = load.accessPartial,
-                errorMessage = load.errorMessage,
-                hasMedia = media.isNotEmpty()
+        combine(
+            combine(repository.media, repository.loadState, filter, query, browsingOrder) { media, load, currentFilter, currentQuery, currentOrder ->
+                val filtered = applyVisibleFilter(media, currentFilter, currentQuery)
+                val grouped = MediaLibraryPaging.groupChronologically(filtered) { dateGroupLabel(it) }
+                    .map { (label, items) -> MediaGroup(label, items) }
+                val groups = if (currentOrder == BrowsingOrder.OLDEST_FIRST) {
+                    grouped.reversed().map { group -> group.copy(items = group.items.reversed()) }
+                } else {
+                    grouped
+                }
+                GalleryUiState(
+                    filter = currentFilter,
+                    query = currentQuery,
+                    groups = groups,
+                    browsingOrder = currentOrder,
+                    isLoading = load.isLoading,
+                    isRestoring = load.isRestoring,
+                    isRefreshing = load.isRefreshing,
+                    isLoadingMore = load.isLoadingMore,
+                    hasNextPage = load.hasNextPage,
+                    needsPermission = load.needsPermission,
+                    permissionDenied = load.permissionDenied,
+                    accessPartial = load.accessPartial,
+                    errorMessage = load.errorMessage,
+                    hasMedia = media.isNotEmpty()
+                )
+            },
+            selection.selection,
+            selection.progress,
+            gridColumns,
+            immersiveView
+        ) { base, rawSelection, progress, currentColumns, currentImmersive ->
+            val pruned = MediaSelection.intersectVisible(
+                rawSelection,
+                MediaSelection.eligibleIdSet(base.groups.flatMap { it.items })
+            )
+            base.copy(
+                selectedIds = pruned.selectedIds,
+                selectionMode = pruned.mode,
+                bulkProgress = progress,
+                gridColumns = currentColumns,
+                immersiveView = currentImmersive
             )
         },
-        selection.selection,
-        selection.progress,
-        gridColumns,
-        immersiveView
-    ) { base, rawSelection, progress, currentColumns, currentImmersive ->
-        val pruned = MediaSelection.intersectVisible(
-            rawSelection,
-            MediaSelection.eligibleIdSet(base.groups.flatMap { it.items })
-        )
+        repository.albums,
+        userMessage
+    ) { base, albums, message ->
         base.copy(
-            selectedIds = pruned.selectedIds,
-            selectionMode = pruned.mode,
-            bulkProgress = progress,
-            gridColumns = currentColumns,
-            immersiveView = currentImmersive
+            destinationAlbums = albums.filter { it.isUserAlbum },
+            userMessage = message
         )
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
@@ -196,6 +221,69 @@ class GalleryViewModel(
 
     fun visibleItemIds(): List<String> {
         return uiState.value.groups.flatMap { group -> group.items.map { it.id } }
+    }
+
+    fun createAlbumFromSelection(name: String, moveFromSource: Boolean = false): String? {
+        val ids = selection.selection.value.selectedIds.toList()
+        val result = repository.createAlbum(name)
+        if (result !is AlbumMutationResult.Created) {
+            return GalleryAlbumCatalog.nameErrorMessage(result) ?: "Could not create album"
+        }
+        if (ids.isNotEmpty()) {
+            repository.addMediaToAlbum(result.albumId, ids)
+        }
+        selection.clearSelection()
+        userMessage.value = if (moveFromSource) {
+            "Moved to \"${result.name}\""
+        } else {
+            "Album \"${result.name}\" created"
+        }
+        return null
+    }
+
+    fun transferSelectionToAlbum(destinationId: String, copy: Boolean) {
+        val ids = selection.selection.value.selectedIds.toList()
+        if (ids.isEmpty()) return
+        val result = if (copy) {
+            repository.addMediaToAlbum(destinationId, ids)
+        } else {
+            repository.moveMediaToAlbum(null, destinationId, ids)
+        }
+        val added = (result as? AlbumMutationResult.MembersChanged)?.added ?: 0
+        if (added > 0) {
+            selection.clearSelection()
+            userMessage.value = if (copy) {
+                if (added == 1) "Copied to album" else "$added items copied"
+            } else {
+                GalleryAlbumCatalog.moveToAlbumMessage(added)
+            }
+        } else {
+            userMessage.value = if (copy) "Nothing copied" else "Nothing moved"
+        }
+    }
+
+    fun hideSelected() = actions.hideSelected()
+
+    fun copySelectedToClipboard() = actions.copySelectedToClipboard()
+
+    fun exportSelectedPdf() = actions.exportSelectedPdf()
+
+    fun printSelected() = actions.printSelected()
+
+    fun moveSelectedToPrivateSpace() = actions.moveSelectedToPrivateSpace()
+
+    fun showMessage(message: String) {
+        userMessage.value = message
+    }
+
+    fun consumeUserMessage() {
+        userMessage.value = null
+    }
+
+    private fun selectedVisibleItems(): List<MediaItem> {
+        val ids = selection.selection.value.selectedIds
+        if (ids.isEmpty()) return emptyList()
+        return currentVisibleItems().filter { it.id in ids }
     }
 
     private fun currentVisibleItems(): List<MediaItem> {

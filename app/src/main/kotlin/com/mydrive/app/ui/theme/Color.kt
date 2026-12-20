@@ -25,6 +25,9 @@ val Clay = Color(0xFFD97858)
 val ClayDim = Color(0xFF6F3A2A)
 val Sky = Color(0xFF8AA4C4)
 
+/** Selection accent used by the album photo picker, matching the system gallery. */
+val SelectBlue = Color(0xFF1A73E8)
+
 val Stroke = Color(0x1AF4F0EA)
 val StrokeStrong = Color(0x33F4F0EA)
 val Overlay = Color(0x990B0C0E)
