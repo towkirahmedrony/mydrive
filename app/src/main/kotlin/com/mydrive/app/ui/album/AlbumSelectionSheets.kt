@@ -16,8 +16,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -115,7 +115,7 @@ fun AlbumShareSheet(
                     columns = GridCells.Fixed(3),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 380.dp),
+                        .heightIn(max = 236.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -134,13 +134,13 @@ fun AlbumShareSheet(
                     }
                 }
             }
-            Spacer(Modifier.height(Spacing.md))
+            Spacer(Modifier.height(Spacing.sm))
             Button(
                 onClick = onShare,
                 enabled = selectedCount > 0,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp),
+                    .height(48.dp),
                 shape = RoundedCornerShape(100.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = SelectBlue,
@@ -235,6 +235,7 @@ fun AlbumDeleteDialog(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlbumMoveCopySheet(
     albums: List<AlbumFolder>,
@@ -245,114 +246,114 @@ fun AlbumMoveCopySheet(
     onOtherAlbums: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    Dialog(
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = { CompactSheetHandle() }
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.surface
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
         ) {
-            Column(
+            Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .systemBarsPadding()
+                    .fillMaxWidth()
+                    .padding(horizontal = Spacing.md),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(64.dp)
-                        .padding(horizontal = Spacing.xs),
-                    contentAlignment = Alignment.Center
-                ) {
-                    HeaderIconButton(
-                        icon = Icons.Outlined.Close,
-                        contentDescription = "Close move or copy",
-                        onClick = onDismiss,
-                        modifier = Modifier.align(Alignment.CenterStart)
-                    )
-                    Text(
-                        text = "Move/Copy",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = Spacing.md, vertical = Spacing.xs),
-                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
-                ) {
-                    MoveCopyModeChip(
-                        text = "Move",
-                        selected = !copyMode,
-                        onClick = { onCopyModeChange(false) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    MoveCopyModeChip(
-                        text = "Copy",
-                        selected = copyMode,
-                        onClick = { onCopyModeChange(true) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = Spacing.xl)
-                ) {
-                    item(key = "new-album") {
-                        MoveCopyRow(label = "New album", onClick = onNewAlbum) {
-                            Box(
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .border(
-                                        1.dp,
-                                        MaterialTheme.colorScheme.outlineVariant,
-                                        RoundedCornerShape(18.dp)
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Add,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            }
-                        }
-                    }
-                    listItems(albums, key = { it.id }) { album ->
-                        MoveCopyRow(
-                            label = album.name,
-                            onClick = { onSelectAlbum(album.id) }
+                Text(
+                    text = "Move/Copy",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                HeaderIconButton(
+                    icon = Icons.Outlined.Close,
+                    contentDescription = "Close move or copy",
+                    onClick = onDismiss,
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = Spacing.md, vertical = Spacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.xs)
+            ) {
+                MoveCopyModeChip(
+                    text = "Move",
+                    selected = !copyMode,
+                    onClick = { onCopyModeChange(false) },
+                    modifier = Modifier.weight(1f)
+                )
+                MoveCopyModeChip(
+                    text = "Copy",
+                    selected = copyMode,
+                    onClick = { onCopyModeChange(true) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+                contentPadding = PaddingValues(top = Spacing.xs, bottom = Spacing.md)
+            ) {
+                item(key = "new-album") {
+                    MoveCopyRow(label = "New album", onClick = onNewAlbum) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant,
+                                    RoundedCornerShape(14.dp)
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            AlbumCoverThumb(album)
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                     }
-                    item(key = "other-albums") {
-                        MoveCopyRow(label = "Other albums", onClick = onOtherAlbums) {
-                            Box(
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .border(
-                                        1.dp,
-                                        MaterialTheme.colorScheme.outlineVariant,
-                                        RoundedCornerShape(18.dp)
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Folder,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            }
+                }
+                listItems(albums, key = { it.id }) { album ->
+                    MoveCopyRow(
+                        label = album.name,
+                        onClick = { onSelectAlbum(album.id) }
+                    ) {
+                        AlbumCoverThumb(album)
+                    }
+                }
+                item(key = "other-albums") {
+                    MoveCopyRow(label = "Other albums", onClick = onOtherAlbums) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.outlineVariant,
+                                    RoundedCornerShape(14.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                     }
                 }
@@ -376,41 +377,63 @@ fun AlbumMoreSheet(
     onSelectAll: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
+    Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
-        dragHandle = null
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = Spacing.md)
+                .padding(horizontal = 18.dp, vertical = 88.dp),
+            contentAlignment = Alignment.BottomCenter
         ) {
-            MoreSheetRow(text = "Hide", onClick = onHide)
-            MoreSheetRow(text = "Move to Private space", onClick = onPrivate)
-            MoreSheetRow(text = "Copy to clipboard", onClick = onClipboard)
-            MoreSheetRow(text = "PDF/PPT", onClick = onPdf)
-            MoreSheetRow(text = "Print", onClick = onPrint)
-            if (isUserAlbum) {
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                    modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.xs)
-                )
-                MoreSheetRow(
-                    text = "Set as cover",
-                    enabled = singleSelected,
-                    onClick = onSetCover
-                )
-                MoreSheetRow(text = "Remove from album", onClick = onRemoveFromAlbum)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 340.dp),
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 12.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = Spacing.xs)
+                ) {
+                    MoreSheetRow(text = "Hide", onClick = onHide)
+                    MoreSheetRow(text = "Move to Private space", onClick = onPrivate)
+                    MoreSheetRow(text = "Copy to clipboard", onClick = onClipboard)
+                    MoreSheetRow(text = "PDF/PPT", onClick = onPdf)
+                    MoreSheetRow(text = "Print", onClick = onPrint)
+                    if (isUserAlbum) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.xxs)
+                        )
+                        MoreSheetRow(
+                            text = "Set as cover",
+                            enabled = singleSelected,
+                            onClick = onSetCover
+                        )
+                        MoreSheetRow(text = "Remove from album", onClick = onRemoveFromAlbum)
+                    }
+                    MoreSheetRow(text = "Select all", onClick = onSelectAll)
+                }
             }
-            MoreSheetRow(text = "Select all", onClick = onSelectAll)
         }
     }
+}
+
+@Composable
+private fun CompactSheetHandle() {
+    Box(
+        modifier = Modifier
+            .padding(top = 10.dp, bottom = 6.dp)
+            .size(width = 36.dp, height = 4.dp)
+            .clip(RoundedCornerShape(100.dp))
+            .background(MaterialTheme.colorScheme.outlineVariant)
+    )
 }
 
 @Composable
@@ -444,7 +467,7 @@ private fun MoveCopyRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+            .padding(horizontal = Spacing.md, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         leading()
@@ -461,8 +484,8 @@ private fun MoveCopyRow(
 private fun AlbumCoverThumb(album: AlbumFolder) {
     Box(
         modifier = Modifier
-            .size(64.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .size(48.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
     ) {
         MediaImage(
@@ -488,11 +511,12 @@ private fun MoreSheetRow(
     val colors = MaterialTheme.colorScheme
     Text(
         text = text,
-        style = MaterialTheme.typography.titleLarge,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Medium,
         color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = Spacing.xl, vertical = 18.dp)
+            .padding(horizontal = 22.dp, vertical = 14.dp)
     )
 }
