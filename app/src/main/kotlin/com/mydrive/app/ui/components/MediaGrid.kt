@@ -35,6 +35,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -96,16 +97,22 @@ fun MediaGrid(
             }
         }.distinctBy { it.key }
     }
-    val mediaKeys = remember(entries) {
-        entries.asSequence().filter { it.item != null }.mapTo(HashSet()) { it.key }
+    val mediaKeysList = remember(entries) {
+        entries.asSequence().filter { it.item != null }.map { it.key }.toList()
+    }
+    val mediaKeyIndex = remember(mediaKeysList) {
+        HashMap<String, Int>(mediaKeysList.size).apply {
+            mediaKeysList.forEachIndexed { index, key -> put(key, index) }
+        }
     }
     val currentSelectionMode by rememberUpdatedState(selectionMode)
     val currentOnDragSelect by rememberUpdatedState(onMediaDragSelect)
-    val currentMediaKeys by rememberUpdatedState(mediaKeys)
+    val currentMediaKeyIndex by rememberUpdatedState(mediaKeyIndex)
+    val currentMediaKeysList by rememberUpdatedState(mediaKeysList)
     // Drag-to-select: after a long press enters selection mode (or while already
-    // in it), moving the finger over other tiles adds them, like Google Photos.
-    // The gesture is observed without consuming events, so normal scrolling and
-    // taps keep working.
+    // in it), every tile between the anchor tile and the finger adds to the
+    // selection, like Google Photos. The gesture is observed without consuming
+    // events, so normal scrolling and taps keep working.
     val dragSelectModifier = if (onMediaDragSelect != null) {
         Modifier.pointerInput(gridState) {
             val touchSlop = viewConfiguration.touchSlop
@@ -113,30 +120,46 @@ fun MediaGrid(
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val start = down.position
                 var dragging = false
-                var lastKey: String? = null
+                var anchorKey: String? = null
+                val applied = HashSet<String>()
+                fun keyAt(position: Offset): String? {
+                    val index = currentMediaKeyIndex
+                    return gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                        val itemKey = info.key as? String ?: return@firstOrNull false
+                        itemKey in index &&
+                            position.x >= info.offset.x &&
+                            position.x <= info.offset.x + info.size.width &&
+                            position.y >= info.offset.y &&
+                            position.y <= info.offset.y + info.size.height
+                    }?.key as? String
+                }
                 while (true) {
                     val event = awaitPointerEvent()
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     if (!change.pressed) break
                     val position = change.position
                     if (!currentSelectionMode) {
-                        lastKey = null
                         dragging = false
+                        anchorKey = null
+                        applied.clear()
                         continue
                     }
                     if (!dragging && (position - start).getDistance() <= touchSlop) continue
-                    dragging = true
-                    val key = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
-                        val itemKey = info.key as? String ?: return@firstOrNull false
-                        itemKey in currentMediaKeys &&
-                            position.x >= info.offset.x &&
-                            position.x <= info.offset.x + info.size.width &&
-                            position.y >= info.offset.y &&
-                            position.y <= info.offset.y + info.size.height
-                    }?.key as? String
-                    if (key != null && key != lastKey) {
-                        lastKey = key
-                        currentOnDragSelect?.invoke(key)
+                    if (!dragging) {
+                        dragging = true
+                        anchorKey = keyAt(start) ?: keyAt(position)
+                    }
+                    val anchor = anchorKey ?: continue
+                    val currentKey = keyAt(position) ?: continue
+                    val index = currentMediaKeyIndex
+                    val anchorIndex = index[anchor] ?: continue
+                    val currentIndex = index[currentKey] ?: continue
+                    val from = minOf(anchorIndex, currentIndex)
+                    val to = maxOf(anchorIndex, currentIndex)
+                    val keys = currentMediaKeysList
+                    for (i in from..to) {
+                        val key = keys.getOrNull(i) ?: continue
+                        if (applied.add(key)) currentOnDragSelect?.invoke(key)
                     }
                 }
             }
