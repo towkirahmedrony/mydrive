@@ -2935,14 +2935,38 @@ class MediaRepository(
      * app. On Android 11+ a non-owned file can only be removed through the system
      * delete request; the caller launches it and calls this again after approval.
      */
-    suspend fun deleteMediaFromDevice(context: Context, id: String): DeleteMediaResult = withContext(Dispatchers.IO) {
-        val item = lookupDeviceItem(id) ?: return@withContext DeleteMediaResult.NotFound
+    suspend fun deleteMediaFromDevice(context: Context, item: MediaItem): DeleteMediaResult = withContext(Dispatchers.IO) {
         val uri = runCatching { Uri.parse(item.uri) }.getOrNull()
         if (uri == null || uri.scheme != ContentResolver.SCHEME_CONTENT || uri.authority.isNullOrBlank()) {
             return@withContext DeleteMediaResult.Failed
         }
         if (!permissions.canReadMedia()) return@withContext DeleteMediaResult.PermissionDenied
         deleteMediaFile(context, item, uri)
+    }
+
+    /**
+     * Builds one system delete request for several local files (Android 11+).
+     * The system shows a single confirmation dialog for the whole batch and
+     * deletes the files itself when the user allows it.
+     */
+    fun createDeviceDeleteRequest(context: Context, items: List<MediaItem>): IntentSender? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val uris = items.mapNotNull { item ->
+            runCatching { Uri.parse(item.uri) }.getOrNull()
+                ?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT && !it.authority.isNullOrBlank() }
+        }
+        if (uris.isEmpty()) return null
+        return runCatching {
+            MediaStore.createDeleteRequest(context.contentResolver, uris).intentSender
+        }.onFailure { error ->
+            DeveloperLogger.error(
+                category = LogCategory.MEDIASTORE,
+                event = "MEDIA_HIDE_DELETE_REQUEST_FAILED",
+                message = "Could not create the system delete request for hidden media",
+                metadata = mapOf("item_count" to uris.size.toString()),
+                throwable = error
+            )
+        }.getOrNull()
     }
 
     private fun deleteMediaFile(context: Context, item: MediaItem, uri: Uri): DeleteMediaResult {

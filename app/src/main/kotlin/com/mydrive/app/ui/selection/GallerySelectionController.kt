@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.IntentSender
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import com.mydrive.app.MyDriveApp
 import com.mydrive.app.data.local.VaultItemEntity
 import com.mydrive.app.data.media.FullImageLoader
@@ -95,6 +96,12 @@ class GallerySelectionController(
 
     /** Vault record backing each pending hide, used to mark the original removed. */
     private val hideVaultItemIds = HashMap<String, String>()
+
+    /** Local items in the current hide run whose device file awaits system confirmation. */
+    private val hidePendingItems = LinkedHashMap<String, MediaItem>()
+
+    /** Ids still queued behind the open system confirmation. */
+    private var hideConfirmRemainingIds: List<String> = emptyList()
 
     fun published(visible: List<MediaItem>): MediaSelectionState {
         val eligible = MediaSelection.eligibleIdSet(visible)
@@ -312,6 +319,8 @@ class GallerySelectionController(
         hideSucceeded = ArrayList()
         hideCreatedVaultItems.clear()
         hideVaultItemIds.clear()
+        hidePendingItems.clear()
+        hideConfirmRemainingIds = emptyList()
         runHide(ids)
     }
 
@@ -323,111 +332,161 @@ class GallerySelectionController(
         scope.launch { processHideQueue(ids) }
     }
 
-    private sealed interface HideAttempt {
-        data object Completed : HideAttempt
-        data object Failed : HideAttempt
-        data object Paused : HideAttempt
+    private sealed interface HidePrep {
+        /** The item has no file on this phone; hiding the library entry is the whole hide. */
+        data object NotLocal : HidePrep
+        data object Failed : HidePrep
+        data class LocalItem(val item: MediaItem) : HidePrep
     }
 
+    /**
+     * Hides every id in [ids]. Library hide and the encrypted vault copy happen
+     * first for each item. Files the app may not delete directly are collected and
+     * removed through ONE system delete request, so the allow dialog shows once
+     * for the whole selection instead of once per photo.
+     */
     private suspend fun processHideQueue(ids: List<String>) {
-        var remaining = ids
-        while (remaining.isNotEmpty()) {
-            val id = remaining.first()
-            val rest = remaining.drop(1)
+        val pendingConsent = ArrayList<String>()
+        for ((index, id) in ids.withIndex()) {
             val processed = hideCounts.total
             _progress.value = BulkActionProgress(
                 inProgress = true,
                 kind = BulkActionKind.HIDE,
-                processed = processed,
-                total = processed + remaining.size
+                processed = processed + index,
+                total = processed + ids.size
             )
             val item = visibleItems().firstOrNull { it.id == id }
                 ?: repository.deviceMediaById(id)
                 ?: repository.mediaById(id)
-            when (hideAttempt(id, item, rest)) {
-                HideAttempt.Completed -> {
-                    hideCounts = hideCounts.copy(succeeded = hideCounts.succeeded + 1)
-                    hideSucceeded.add(id)
-                    remaining = rest
+            when (val prep = prepareHide(id, item)) {
+                HidePrep.NotLocal -> completeHiddenItem(id)
+                HidePrep.Failed -> hideCounts = hideCounts.copy(failed = hideCounts.failed + 1)
+                is HidePrep.LocalItem -> {
+                    when (val delete = repository.deleteMediaFromDevice(context, prep.item)) {
+                        DeleteMediaResult.Success -> completeHiddenItem(id)
+                        is DeleteMediaResult.RequiresSystemConfirmation -> {
+                            hidePendingItems[id] = prep.item
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                // Android 11+: one delete request for the whole selection.
+                                pendingConsent.add(id)
+                            } else {
+                                // Android 10: the system gives one confirmation per file.
+                                _confirmation.value = GalleryDeleteConfirmation(
+                                    intentSender = delete.intentSender,
+                                    alreadyPerformedOnApproval = delete.alreadyPerformedOnApproval,
+                                    currentId = id,
+                                    remainingIds = emptyList(),
+                                    hide = true
+                                )
+                                hideConfirmRemainingIds = ids.drop(index + 1)
+                                return
+                            }
+                        }
+                        DeleteMediaResult.RequiresManageMedia,
+                        DeleteMediaResult.NotFound,
+                        DeleteMediaResult.PermissionDenied,
+                        DeleteMediaResult.Failed -> {
+                            hidePendingItems.remove(id)
+                            rollbackHide(id)
+                            hideCounts = hideCounts.copy(failed = hideCounts.failed + 1)
+                        }
+                    }
                 }
-                HideAttempt.Failed -> {
-                    hideCounts = hideCounts.copy(failed = hideCounts.failed + 1)
-                    remaining = rest
-                }
-                HideAttempt.Paused -> return
             }
+        }
+        if (pendingConsent.isNotEmpty()) {
+            val items = pendingConsent.mapNotNull { hidePendingItems[it] }
+            val sender = repository.createDeviceDeleteRequest(context, items)
+            if (sender == null) {
+                pendingConsent.forEach { id ->
+                    hidePendingItems.remove(id)
+                    rollbackHide(id)
+                    hideCounts = hideCounts.copy(failed = hideCounts.failed + 1)
+                }
+                completeHide()
+                return
+            }
+            _confirmation.value = GalleryDeleteConfirmation(
+                intentSender = sender,
+                alreadyPerformedOnApproval = true,
+                currentId = pendingConsent.first(),
+                remainingIds = pendingConsent.drop(1),
+                hide = true
+            )
+            hideConfirmRemainingIds = emptyList()
+            return
         }
         completeHide()
     }
 
-    private suspend fun hideAttempt(
-        id: String,
-        item: MediaItem?,
-        remaining: List<String>
-    ): HideAttempt {
+    private suspend fun prepareHide(id: String, item: MediaItem?): HidePrep {
         val app = application as? MyDriveApp
         // Hides in the library locally first. This works with no account or offline.
         val result = repository.hideFromMyDrive(id)
-        if (result != RemoveFromLibraryResult.Success) return HideAttempt.Failed
+        if (result != RemoveFromLibraryResult.Success) return HidePrep.Failed
         val localItem = listOfNotNull(item, repository.deviceMediaById(id))
             .firstOrNull { isLocalContentItem(it) }
-            ?: return HideAttempt.Completed
+            ?: return HidePrep.NotLocal
         val prepared = withContext(Dispatchers.IO) { ensureVaultCopy(app, localItem) }
         if (!prepared.ok) {
             rollbackHide(id)
-            return HideAttempt.Failed
+            return HidePrep.Failed
         }
         prepared.createdVaultItemId?.let { hideCreatedVaultItems[id] = it }
         prepared.vaultItemId?.let { hideVaultItemIds[id] = it }
-        return when (val delete = repository.deleteMediaFromDevice(context, id)) {
-            DeleteMediaResult.Success -> {
-                markVaultOriginalRemoved(app, hideVaultItemIds[id])
-                HideAttempt.Completed
-            }
-            is DeleteMediaResult.RequiresSystemConfirmation -> {
-                _confirmation.value = GalleryDeleteConfirmation(
-                    intentSender = delete.intentSender,
-                    alreadyPerformedOnApproval = delete.alreadyPerformedOnApproval,
-                    currentId = id,
-                    remainingIds = remaining,
-                    hide = true
-                )
-                HideAttempt.Paused
-            }
-            DeleteMediaResult.RequiresManageMedia,
-            DeleteMediaResult.NotFound,
-            DeleteMediaResult.PermissionDenied,
-            DeleteMediaResult.Failed -> {
-                rollbackHide(id)
-                HideAttempt.Failed
-            }
-        }
+        return HidePrep.LocalItem(localItem)
+    }
+
+    private suspend fun completeHiddenItem(id: String) {
+        val app = application as? MyDriveApp
+        markVaultOriginalRemoved(app, hideVaultItemIds[id])
+        hidePendingItems.remove(id)
+        hideCounts = hideCounts.copy(succeeded = hideCounts.succeeded + 1)
+        hideSucceeded.add(id)
     }
 
     private fun handleHideConfirmation(request: GalleryDeleteConfirmation, approved: Boolean) {
-        if (!approved) {
-            scope.launch {
-                rollbackHide(request.currentId)
-                hideCounts = hideCounts.copy(failed = hideCounts.failed + 1)
-                finishHideOrContinue(skipId = request.currentId, remaining = request.remainingIds)
+        val coveredIds = listOf(request.currentId) + request.remainingIds
+        val remainingAfter = hideConfirmRemainingIds
+        hideConfirmRemainingIds = emptyList()
+        scope.launch {
+            if (!approved) {
+                coveredIds.forEach { id ->
+                    hidePendingItems.remove(id)
+                    rollbackHide(id)
+                    hideCounts = hideCounts.copy(failed = hideCounts.failed + 1)
+                }
+                finishHideOrContinue(remainingAfter)
+                return@launch
             }
-            return
-        }
-        if (request.alreadyPerformedOnApproval) {
-            scope.launch {
-                val app = application as? MyDriveApp
-                markVaultOriginalRemoved(app, hideVaultItemIds[request.currentId])
-                hideCounts = hideCounts.copy(succeeded = hideCounts.succeeded + 1)
-                hideSucceeded.add(request.currentId)
-                finishHideOrContinue(skipId = request.currentId, remaining = request.remainingIds)
+            if (request.alreadyPerformedOnApproval) {
+                // Android 11+: the system deleted the files when the user allowed it.
+                coveredIds.forEach { id -> completeHiddenItem(id) }
+                finishHideOrContinue(remainingAfter)
+                return@launch
             }
-        } else {
-            // The system granted access for this file; delete it now.
-            runHide(listOf(request.currentId) + request.remainingIds)
+            // The system granted access for these files; delete them now.
+            coveredIds.forEach { id ->
+                val item = hidePendingItems[id]
+                when (val delete = if (item != null) repository.deleteMediaFromDevice(context, item) else DeleteMediaResult.Failed) {
+                    DeleteMediaResult.Success -> completeHiddenItem(id)
+                    is DeleteMediaResult.RequiresSystemConfirmation -> {
+                        hidePendingItems.remove(id)
+                        rollbackHide(id)
+                        hideCounts = hideCounts.copy(failed = hideCounts.failed + 1)
+                    }
+                    else -> {
+                        hidePendingItems.remove(id)
+                        rollbackHide(id)
+                        hideCounts = hideCounts.copy(failed = hideCounts.failed + 1)
+                    }
+                }
+            }
+            finishHideOrContinue(remainingAfter)
         }
     }
 
-    private fun finishHideOrContinue(skipId: String, remaining: List<String>) {
+    private fun finishHideOrContinue(remaining: List<String>) {
         if (remaining.isEmpty()) {
             completeHide()
         } else {
@@ -457,6 +516,8 @@ class GallerySelectionController(
             hideSucceeded = ArrayList()
             hideCreatedVaultItems.clear()
             hideVaultItemIds.clear()
+            hidePendingItems.clear()
+            hideConfirmRemainingIds = emptyList()
         }
     }
 
