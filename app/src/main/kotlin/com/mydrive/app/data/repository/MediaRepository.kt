@@ -21,6 +21,7 @@ import com.mydrive.app.data.album.AlbumMutationResult
 import com.mydrive.app.data.album.GalleryAlbumCatalog
 import com.mydrive.app.data.local.CloudLibraryEntry
 import com.mydrive.app.data.local.FavoritesStore
+import com.mydrive.app.data.local.HiddenIdentity
 import com.mydrive.app.data.local.GalleryAlbumStore
 import com.mydrive.app.data.local.LibraryVisibilityStore
 import com.mydrive.app.data.local.MediaCatalogReconciler
@@ -534,13 +535,16 @@ class MediaRepository(
     private fun withoutTrashedMedia(items: List<MediaItem>): List<MediaItem> {
         if (items.isEmpty()) return items
         val supported = LibraryVisibilityRules.withoutUnsupported(items)
-        val identities = visibilityStore.trashedIdentities()
-        if (identities.isEmpty()) return supported
-        return LibraryVisibilityRules.withoutTrashed(
+        val hidden = visibilityStore.hiddenLocalIds()
+        val hiddenIdentities = visibilityStore.hiddenIdentities().values
+        val identities = visibilityStore.trashedIdentities().values
+        if (hidden.isEmpty() && hiddenIdentities.isEmpty() && identities.isEmpty()) return supported
+        val withoutTrash = LibraryVisibilityRules.withoutTrashed(
             items = supported,
-            hiddenLocalIds = visibilityStore.hiddenLocalIds(),
-            trashed = identities.values
+            hiddenLocalIds = hidden,
+            trashed = identities
         )
+        return LibraryVisibilityRules.withoutHidden(withoutTrash, hidden, hiddenIdentities)
     }
 
     /** Whether the user has moved this local media to Trash and not restored it. */
@@ -716,6 +720,9 @@ class MediaRepository(
 
     fun mediaById(id: String): MediaItem? =
         _media.value.firstOrNull { it.id == id } ?: _deviceMedia.value.firstOrNull { it.id == id }
+
+    /** The device-side representation of [id], even after it was hidden from the library. */
+    fun deviceMediaById(id: String): MediaItem? = lookupDeviceItem(id)
 
     /**
      * The locally-sourceable representation of [id], for upload only.
@@ -1895,6 +1902,11 @@ class MediaRepository(
         remoteRows: List<com.mydrive.app.data.remote.dto.MediaAssetRow>
     ): List<MediaItem> {
         val hidden = HashSet(visibilityStore.hiddenLocalIds())
+        // The durable hidden identity. Consulted alongside the hidden set because
+        // a hidden media's file is removed from the phone's MediaStore, so the
+        // local scan can no longer resolve its MediaStore id to suppress its cloud
+        // rows — which used to bring a hidden photo back as a cloud-only tile.
+        val hiddenIdentities = visibilityStore.hiddenIdentities().values
         // The durable Trash record. Consulted alongside the hidden set because a
         // deleted media's cloud rows must stay out of the library even when its
         // local copy is not in either scan — an expired Android Trash entry, a
@@ -2000,12 +2012,21 @@ class MediaRepository(
         val deviceIds = deviceItems.mapTo(HashSet()) { it.id }
         for (item in trashed) {
             if (item.id in hidden || item.id in present || item.id in deviceIds) continue
+            val record = records[item.id]
+            if (LibraryVisibilityRules.matchesHiddenIdentity(
+                    remoteMediaId = item.remoteMediaId,
+                    localMediaId = item.mediaStoreId,
+                    clientUploadId = record?.clientUploadId,
+                    hidden = hiddenIdentities
+                )
+            ) {
+                continue
+            }
             // Media the user deleted in My Drive is in Trash on purpose: promoting it
             // here (which is right for a media another app trashed, where My Drive
             // still holds the only copy) would put a deleted photo back into
             // Photos/Albums while its device copy is still in Android Trash.
             if (LibraryVisibilityRules.isTrashedItem(item, hidden, trashedIdentities)) continue
-            val record = records[item.id]
             val row = matchRow(item, record)
             val cloud = cloudCache[item.id]
             if (row != null && !row.isHiddenFromLibrary && row.status != "DELETED") {
@@ -2022,6 +2043,15 @@ class MediaRepository(
             if (localId in hidden || localId in present || localId in deviceIds ||
                 entry.remoteMediaId in byRemoteId
             ) continue
+            if (LibraryVisibilityRules.matchesHiddenIdentity(
+                    remoteMediaId = entry.remoteMediaId,
+                    localMediaId = null,
+                    clientUploadId = null,
+                    hidden = hiddenIdentities
+                )
+            ) {
+                continue
+            }
             // A cloud-index entry written before the delete (or under a `cloud-…`
             // tile id) is not proof the media is still wanted.
             if (LibraryVisibilityRules.matchesTrashedIdentity(
@@ -2043,12 +2073,25 @@ class MediaRepository(
         // siblings that were still READY and not hidden, and those siblings were then
         // composed straight back into Photos/Albums as an extra tile under a different
         // id, right after the user deleted the photo.
-        val hiddenMediaStoreIds = LibraryVisibilityRules.hiddenMediaStoreIds(hidden, deviceItems + trashed)
+        val hiddenMediaStoreIds = LibraryVisibilityRules.hiddenMediaStoreIds(
+            hidden,
+            deviceItems + trashed,
+            hiddenIdentities
+        )
         // MediaStore is only the local-copy index. A backed-up row remains part
         // of My Drive even after another Gallery/File Manager removes its copy.
         for (row in visibleRows) {
             if (!row.isCloudAvailable || row.id in presentRemoteIds) continue
             if (LibraryVisibilityRules.isSuppressedByLocalHide(row, hiddenMediaStoreIds)) continue
+            if (LibraryVisibilityRules.matchesHiddenIdentity(
+                    remoteMediaId = row.id,
+                    localMediaId = row.localMediaId,
+                    clientUploadId = row.clientUploadId,
+                    hidden = hiddenIdentities
+                )
+            ) {
+                continue
+            }
             // A row of a media the user deleted must not become a cloud-only tile
             // (nor earn a cloud-index entry that would recreate it later), whichever
             // of the media's identities this row carries.
@@ -2792,61 +2835,188 @@ class MediaRepository(
         existedOnDevice || _media.value.any { it.id == id } || !_deviceMedia.value.any { it.id == id }
     }
 
+    /**
+     * Hides one media from the gallery and from My Drive.
+     *
+     * A media that lives on this phone is ALWAYS hidden: with no account, offline,
+     * or when the cloud write is rejected, the local hide and the durable
+     * [HiddenIdentity] are committed first, and the cloud half is retried in the
+     * background. The previous implementation only hid locally when the cloud call
+     * succeeded, which is why Hide did nothing in a guest or offline session.
+     */
     suspend fun hideFromMyDrive(id: String): RemoveFromLibraryResult = withContext(Dispatchers.IO) {
         val item = lookupAnyItem(id) ?: return@withContext RemoveFromLibraryResult.NotFound
         val record = syncRepository.records.value[id]
         val remoteId = item.remoteMediaId ?: record?.remoteMediaId
-        val result = mediaAssetsRepository.hideMatchingAsset(
-            remoteMediaId = remoteId,
-            localMediaId = item.mediaStoreId.takeIf { it > 0L },
-            clientUploadId = record?.clientUploadId
-        )
-        val keepLocalHide = when (result) {
-            HideMediaResult.Success -> true
-            HideMediaResult.NotFound -> remoteId.isNullOrBlank()
-            HideMediaResult.Unauthorized -> false
-            HideMediaResult.Failed -> false
+        val localMediaId = item.mediaStoreId.takeIf { it > 0L }
+        val isDeviceBacked = item.originLocal || localMediaId != null
+        val result = if (isLocalOnlySession) {
+            HideMediaResult.NotFound
+        } else {
+            mediaAssetsRepository.hideMatchingAsset(
+                remoteMediaId = remoteId,
+                localMediaId = localMediaId,
+                clientUploadId = record?.clientUploadId
+            )
         }
-        if (keepLocalHide) {
-            visibilityStore.hideLocal(id)
-            mutateLibrary { items -> items.filter { it.id != id } }
-        }
-        when (result) {
-            HideMediaResult.Success -> {
-                DeveloperLogger.info(
-                    LogCategory.DATABASE,
-                    "MEDIA_HIDDEN_FROM_LIBRARY",
-                    "Hidden from My Drive library via user_hidden_at; device and archive unchanged",
-                    localMediaId = id,
-                    metadata = mapOf(
-                        "remote_media_id" to remoteId,
-                        "status_changed" to "false",
-                        "deleted_at_changed" to "false"
-                    )
-                )
-                RemoveFromLibraryResult.Success
+        val keepLocalHide = isDeviceBacked ||
+            result == HideMediaResult.Success ||
+            result == HideMediaResult.NotFound
+        if (!keepLocalHide) {
+            return@withContext when (result) {
+                HideMediaResult.Unauthorized -> RemoveFromLibraryResult.Unauthorized
+                HideMediaResult.Failed -> RemoveFromLibraryResult.Failed
+                else -> RemoveFromLibraryResult.NotFound
             }
-            HideMediaResult.NotFound -> if (keepLocalHide) RemoveFromLibraryResult.Success else RemoveFromLibraryResult.NotFound
-            HideMediaResult.Unauthorized -> RemoveFromLibraryResult.Unauthorized
-            HideMediaResult.Failed -> RemoveFromLibraryResult.Failed
         }
+        visibilityStore.hideLocal(id)
+        visibilityStore.recordHiddenIdentity(
+            HiddenIdentity(
+                localId = id,
+                localMediaId = localMediaId ?: 0L,
+                remoteMediaIds = listOfNotNull(remoteId?.takeIf { it.isNotBlank() }),
+                clientUploadId = record?.clientUploadId,
+                hiddenAtMillis = System.currentTimeMillis()
+            )
+        )
+        locallyHiddenIds += id
+        mutateLibrary { items -> items.filter { it.id != id } }
+        if ((result == HideMediaResult.Unauthorized || result == HideMediaResult.Failed) &&
+            !isLocalOnlySession
+        ) {
+            // The media is hidden on this device; the account must follow on the
+            // next reconciliation instead of leaving the cloud row visible.
+            visibilityStore.addPendingCloudTrash(id)
+        }
+        DeveloperLogger.info(
+            LogCategory.DATABASE,
+            "MEDIA_HIDDEN_FROM_LIBRARY",
+            "Hidden from My Drive library; local hide committed and cloud state is $result",
+            localMediaId = id,
+            metadata = mapOf(
+                "remote_media_id" to remoteId,
+                "cloud_result" to result.toString(),
+                "cloud_pending" to (result == HideMediaResult.Unauthorized || result == HideMediaResult.Failed).toString()
+            )
+        )
+        RemoveFromLibraryResult.Success
     }
 
     suspend fun unhideFromMyDrive(id: String): RemoveFromLibraryResult = withContext(Dispatchers.IO) {
         val item = lookupAnyItem(id)
         val record = syncRepository.records.value[id]
+        val hidden = visibilityStore.hiddenIdentities()[id]
         visibilityStore.unhideLocal(id)
-        val result = mediaAssetsRepository.unhideMatchingAsset(
-            remoteMediaId = item?.remoteMediaId ?: record?.remoteMediaId,
-            localMediaId = item?.mediaStoreId?.takeIf { it > 0L },
-            clientUploadId = record?.clientUploadId
-        )
+        locallyHiddenIds.remove(id)
+        visibilityStore.removePendingCloudTrash(listOf(id))
+        val result = if (isLocalOnlySession) {
+            HideMediaResult.NotFound
+        } else {
+            mediaAssetsRepository.unhideMatchingAsset(
+                remoteMediaId = item?.remoteMediaId ?: record?.remoteMediaId ?: hidden?.remoteMediaIds?.firstOrNull(),
+                localMediaId = item?.mediaStoreId?.takeIf { it > 0L } ?: hidden?.localMediaId?.takeIf { it > 0L },
+                clientUploadId = record?.clientUploadId ?: hidden?.clientUploadId
+            )
+        }
         refresh(force = true)
         when (result) {
             HideMediaResult.Success -> RemoveFromLibraryResult.Success
             HideMediaResult.NotFound -> RemoveFromLibraryResult.NotFound
             HideMediaResult.Unauthorized -> RemoveFromLibraryResult.Unauthorized
             HideMediaResult.Failed -> RemoveFromLibraryResult.Failed
+        }
+    }
+
+    /**
+     * Removes the original file of [id] from the phone's MediaStore.
+     *
+     * Hide calls this after an encrypted copy exists in the Private Vault, so the
+     * media is really gone from the phone's storage and from every other gallery
+     * app. On Android 11+ a non-owned file can only be removed through the system
+     * delete request; the caller launches it and calls this again after approval.
+     */
+    suspend fun deleteMediaFromDevice(context: Context, item: MediaItem): DeleteMediaResult = withContext(Dispatchers.IO) {
+        val uri = runCatching { Uri.parse(item.uri) }.getOrNull()
+        if (uri == null || uri.scheme != ContentResolver.SCHEME_CONTENT || uri.authority.isNullOrBlank()) {
+            return@withContext DeleteMediaResult.Failed
+        }
+        if (!permissions.canReadMedia()) return@withContext DeleteMediaResult.PermissionDenied
+        deleteMediaFile(context, item, uri)
+    }
+
+    /**
+     * Builds one system delete request for several local files (Android 11+).
+     * The system shows a single confirmation dialog for the whole batch and
+     * deletes the files itself when the user allows it.
+     */
+    fun createDeviceDeleteRequest(context: Context, items: List<MediaItem>): IntentSender? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val uris = items.mapNotNull { item ->
+            runCatching { Uri.parse(item.uri) }.getOrNull()
+                ?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT && !it.authority.isNullOrBlank() }
+        }
+        if (uris.isEmpty()) return null
+        return runCatching {
+            MediaStore.createDeleteRequest(context.contentResolver, uris).intentSender
+        }.onFailure { error ->
+            DeveloperLogger.error(
+                category = LogCategory.MEDIASTORE,
+                event = "MEDIA_HIDE_DELETE_REQUEST_FAILED",
+                message = "Could not create the system delete request for hidden media",
+                metadata = mapOf("item_count" to uris.size.toString()),
+                throwable = error
+            )
+        }.getOrNull()
+    }
+
+    private fun deleteMediaFile(context: Context, item: MediaItem, uri: Uri): DeleteMediaResult {
+        return try {
+            if (context.contentResolver.delete(uri, null, null) > 0) {
+                return DeleteMediaResult.Success
+            }
+            if (!uriStillExists(context, uri)) return DeleteMediaResult.Success
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                requestSystemDelete(context, item, uri)
+            } else {
+                DeleteMediaResult.NotFound
+            }
+        } catch (error: RecoverableSecurityException) {
+            DeleteMediaResult.RequiresSystemConfirmation(
+                error.userAction.actionIntent.intentSender,
+                alreadyPerformedOnApproval = false
+            )
+        } catch (error: SecurityException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                requestSystemDelete(context, item, uri)
+            } else {
+                DeleteMediaResult.PermissionDenied
+            }
+        } catch (error: Exception) {
+            DeveloperLogger.error(
+                category = LogCategory.MEDIASTORE,
+                event = "MEDIA_HIDE_DELETE_FAILED",
+                message = "Could not remove the original media file from device storage",
+                localMediaId = item.id,
+                throwable = error
+            )
+            DeleteMediaResult.Failed
+        }
+    }
+
+    private fun requestSystemDelete(context: Context, item: MediaItem, uri: Uri): DeleteMediaResult {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return DeleteMediaResult.PermissionDenied
+        return try {
+            val sender = MediaStore.createDeleteRequest(context.contentResolver, listOf(uri)).intentSender
+            DeleteMediaResult.RequiresSystemConfirmation(sender, alreadyPerformedOnApproval = true)
+        } catch (error: Exception) {
+            DeveloperLogger.error(
+                category = LogCategory.MEDIASTORE,
+                event = "MEDIA_HIDE_DELETE_REQUEST_FAILED",
+                message = "Could not create the system delete request for hidden media",
+                localMediaId = item.id,
+                throwable = error
+            )
+            DeleteMediaResult.Failed
         }
     }
 
@@ -3128,10 +3298,16 @@ class MediaRepository(
         val pending = visibilityStore.pendingCloudTrash()
         if (pending.isEmpty()) return
         for (id in pending) {
+            if (isLocalOnlySession) {
+                visibilityStore.removePendingCloudTrash(listOf(id))
+                continue
+            }
             val item = lookupAnyItem(id)
             val record = syncRepository.records.value[id]
-            val remoteId = item?.remoteMediaId ?: record?.remoteMediaId
+            val hidden = visibilityStore.hiddenIdentities()[id]
+            val remoteId = item?.remoteMediaId ?: record?.remoteMediaId ?: hidden?.remoteMediaIds?.firstOrNull()
             val localMediaId = item?.mediaStoreId?.takeIf { it > 0L }
+                ?: hidden?.localMediaId?.takeIf { it > 0L }
             when (
                 mediaAssetsRepository.hideMatchingAsset(
                     remoteMediaId = remoteId,

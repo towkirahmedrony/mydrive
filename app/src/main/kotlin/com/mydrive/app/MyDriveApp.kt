@@ -13,6 +13,7 @@ import com.mydrive.app.data.media.MediaPermissions
 import com.mydrive.app.data.media.MediaStoreDataSource
 import com.mydrive.app.data.auth.AuthenticatedSessionProvider
 import com.mydrive.app.data.vault.VaultCrypto
+import com.mydrive.app.data.vault.VaultMediaPreviewLoader
 import com.mydrive.app.data.vault.VaultPinManager
 import com.mydrive.app.data.vault.VaultSession
 import com.mydrive.app.data.remote.CloudinaryUploadService
@@ -109,6 +110,7 @@ class MyDriveApp : Application() {
     /** Private Vault: local state, at-rest encryption and the PIN verifier. */
     val vaultDao: VaultDao by lazy { UploadQueueDatabase.get(this).vaultDao() }
     val vaultCrypto: VaultCrypto by lazy { VaultCrypto(this) }
+    val vaultPreviewLoader: VaultMediaPreviewLoader by lazy { VaultMediaPreviewLoader(vaultCrypto) }
     val vaultPinManager: VaultPinManager by lazy { VaultPinManager(this) }
 
     /**

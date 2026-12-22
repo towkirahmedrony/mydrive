@@ -1,5 +1,6 @@
 package com.mydrive.app.data.media
 
+import com.mydrive.app.data.local.HiddenIdentity
 import com.mydrive.app.data.local.TrashedIdentity
 import com.mydrive.app.data.model.MediaItem
 import com.mydrive.app.data.remote.dto.MediaAssetRow
@@ -72,11 +73,74 @@ object LibraryVisibilityRules {
      * hide suppress *all* of them, instead of hiding one and letting its siblings
      * compose the photo back into Photos/Albums under a different id.
      */
-    fun hiddenMediaStoreIds(hiddenLocalIds: Set<String>, items: List<MediaItem>): Set<Long> =
-        items.asSequence()
+    fun hiddenMediaStoreIds(
+        hiddenLocalIds: Set<String>,
+        items: List<MediaItem>,
+        hiddenIdentities: Collection<HiddenIdentity> = emptyList()
+    ): Set<Long> {
+        val fromItems = items.asSequence()
             .filter { it.id in hiddenLocalIds }
             .mapNotNull { it.mediaStoreId.takeIf { mediaStoreId -> mediaStoreId > 0L } }
-            .toSet()
+        val fromIdentities = hiddenIdentities.asSequence()
+            .mapNotNull { it.localMediaId.takeIf { id -> id > 0L } }
+        return (fromItems + fromIdentities).toSet()
+    }
+
+    /**
+     * Whether a cloud row belongs to a media the user hid.
+     *
+     * Matched on the row id, the MediaStore id and the upload identity, so hiding
+     * a media whose original file has already left the phone still keeps every
+     * cloud row of that media out of the library.
+     */
+    fun matchesHiddenIdentity(
+        remoteMediaId: String?,
+        localMediaId: Long?,
+        clientUploadId: String?,
+        hidden: Collection<HiddenIdentity>
+    ): Boolean {
+        if (hidden.isEmpty()) return false
+        val remote = remoteMediaId?.takeIf { it.isNotBlank() }
+        val local = localMediaId?.takeIf { it > 0L }
+        val client = clientUploadId?.takeIf { it.isNotBlank() }
+        return hidden.any { identity ->
+            (remote != null && remote in identity.remoteMediaIds) ||
+                (local != null && identity.localMediaId == local) ||
+                (client != null && identity.clientUploadId == client)
+        }
+    }
+
+    /**
+     * Whether a composed gallery item is a media the user hid.
+     *
+     * The local tile is matched by its gallery id and MediaStore id; a cloud-only
+     * tile (`cloud-...`) is matched through its remote id, because its local copy is
+     * gone from the phone.
+     */
+    fun isHiddenItem(
+        item: MediaItem,
+        hiddenLocalIds: Set<String>,
+        hiddenIdentities: Collection<HiddenIdentity>
+    ): Boolean {
+        if (item.id in hiddenLocalIds) return true
+        if (hiddenIdentities.isEmpty()) return false
+        val remote = item.remoteMediaId?.takeIf { it.isNotBlank() }
+        val local = item.mediaStoreId.takeIf { it > 0L }
+        return hiddenIdentities.any { identity ->
+            identity.localId == item.id ||
+                (remote != null && remote in identity.remoteMediaIds) ||
+                (local != null && identity.localMediaId == local)
+        }
+    }
+
+    fun withoutHidden(
+        items: List<MediaItem>,
+        hiddenLocalIds: Set<String>,
+        hiddenIdentities: Collection<HiddenIdentity>
+    ): List<MediaItem> {
+        if (hiddenLocalIds.isEmpty() && hiddenIdentities.isEmpty()) return items
+        return items.filterNot { isHiddenItem(it, hiddenLocalIds, hiddenIdentities) }
+    }
 
     /**
      * Whether a cloud row must stay out of the library because the media it belongs

@@ -1,15 +1,18 @@
 package com.mydrive.app.ui.vault
 
+import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.mydrive.app.data.local.VaultDao
 import com.mydrive.app.data.local.VaultItemEntity
 import com.mydrive.app.data.vault.VaultBiometricGate
+import com.mydrive.app.data.vault.VaultMediaPreviewLoader
 import com.mydrive.app.data.vault.VaultPinCrypto
 import com.mydrive.app.data.vault.VaultPinManager
 import com.mydrive.app.data.vault.VaultSession
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,7 +50,9 @@ class VaultViewModel(
     private val session: VaultSession,
     private val biometricAvailable: () -> Boolean,
     /** Purges any decrypted transient preview files held while unlocked. */
-    private val clearPreviews: () -> Unit = {}
+    private val clearPreviews: () -> Unit = {},
+    /** Decrypts hidden media for the grid thumbnails and the viewer. */
+    private val previewLoader: VaultMediaPreviewLoader? = null
 ) : ViewModel() {
 
     enum class Phase {
@@ -80,7 +85,11 @@ class VaultViewModel(
         val error: String? = null,
         val lockoutRemainingSeconds: Long = 0L,
         /** Never populated outside [Phase.UNLOCKED]. */
-        val items: List<VaultItemEntity> = emptyList()
+        val items: List<VaultItemEntity> = emptyList(),
+        /** Decrypted grid thumbnails by vault item id; never populated outside [Phase.UNLOCKED]. */
+        val thumbnails: Map<String, Bitmap> = emptyMap(),
+        /** The open viewer, if any; never populated outside [Phase.UNLOCKED]. */
+        val viewer: VaultViewerState? = null
     ) {
         val isUnlocked: Boolean get() = phase == Phase.UNLOCKED
     }
@@ -93,6 +102,9 @@ class VaultViewModel(
 
     /** True while the system prompt is up, so backgrounding does not double-lock. */
     private var biometricPromptActive = false
+
+    private var thumbnailsJob: Job? = null
+    private var viewerJob: Job? = null
 
     init {
         session.timeoutSeconds = pinManager.lockTimeoutSeconds()
@@ -287,7 +299,9 @@ class VaultViewModel(
             biometricHardwareAvailable = biometricAvailable(),
             biometricUnlockEnabled = pinManager.isBiometricUnlockEnabled(),
             lockTimeoutSeconds = pinManager.lockTimeoutSeconds(),
-            items = if (session.isUnlocked() && configured) current.items else emptyList()
+            items = if (session.isUnlocked() && configured) current.items else emptyList(),
+            thumbnails = if (session.isUnlocked() && configured) current.thumbnails else emptyMap(),
+            viewer = if (session.isUnlocked() && configured) current.viewer else null
         )
     }
 
@@ -300,6 +314,7 @@ class VaultViewModel(
      */
     fun onBackgrounded() {
         if (biometricPromptActive) return
+        releaseDecryptedUi()
         clearPreviews()
         session.onBackgrounded()
         publishLocked()
@@ -311,6 +326,7 @@ class VaultViewModel(
      * biometric prompt the user just dismissed.
      */
     fun onLockRequested() {
+        releaseDecryptedUi()
         clearPreviews()
         session.lock()
         publishLocked()
@@ -339,12 +355,99 @@ class VaultViewModel(
                     biometricUnlockEnabled = pinManager.isBiometricUnlockEnabled(),
                     lockTimeoutSeconds = pinManager.lockTimeoutSeconds(),
                     items = items,
+                    thumbnails = emptyMap(),
+                    viewer = null,
                     error = null
                 )
             } else {
                 lockedState()
             }
+            loadThumbnails(items)
         }
+    }
+
+    // ── viewing ──────────────────────────────────────────────────────────────
+
+    /**
+     * Decrypts grid thumbnails one by one, publishing each as it is ready. The
+     * vault holds ciphertext only, so a tile can show a picture solely by
+     * decrypting it. Runs only while unlocked and stops on lock.
+     */
+    private fun loadThumbnails(items: List<VaultItemEntity>) {
+        thumbnailsJob?.cancel()
+        val loader = previewLoader ?: return
+        if (items.isEmpty() || !session.isUnlocked()) return
+        thumbnailsJob = viewModelScope.launch {
+            val loaded = LinkedHashMap<String, Bitmap>()
+            for (item in items) {
+                if (!session.isUnlocked()) return@launch
+                if (!VaultMediaPreviewLoader.isImage(item)) continue
+                if (loaded.size >= MAX_THUMBNAILS) break
+                val bitmap = runCatching { loader.loadThumbnail(item) }.getOrNull() ?: continue
+                loaded[item.vaultItemId] = bitmap
+                _uiState.value = _uiState.value.copy(thumbnails = LinkedHashMap(loaded))
+            }
+        }
+    }
+
+    /** Opens a hidden item in the vault viewer for the current unlocked session. */
+    fun onItemOpened(item: VaultItemEntity) {
+        if (!session.isUnlocked()) return
+        val loader = previewLoader ?: return
+        if (item.vaultStatus != VaultItemEntity.STATUS_READY) return
+        session.touch()
+        viewerJob?.cancel()
+        _uiState.value.viewer?.let { previous ->
+            loader.discardViewFile(previous.item.vaultItemId)
+        }
+        _uiState.value = _uiState.value.copy(
+            viewer = VaultViewerState(item = item, loading = true)
+        )
+        viewerJob = viewModelScope.launch {
+            val opened = if (VaultMediaPreviewLoader.isVideo(item)) {
+                val file = runCatching { loader.prepareVideo(item) }.getOrNull()
+                if (file != null) {
+                    VaultViewerState(item = item, loading = false, videoFile = file)
+                } else {
+                    VaultViewerState(
+                        item = item,
+                        loading = false,
+                        error = "Could not open this video"
+                    )
+                }
+            } else {
+                val bitmap = runCatching { loader.loadFullImage(item) }.getOrNull()
+                if (bitmap != null) {
+                    VaultViewerState(item = item, loading = false, bitmap = bitmap)
+                } else {
+                    VaultViewerState(
+                        item = item,
+                        loading = false,
+                        error = "Could not open this photo"
+                    )
+                }
+            }
+            if (session.isUnlocked()) {
+                _uiState.value = _uiState.value.copy(viewer = opened)
+            } else {
+                opened.videoFile?.let { loader.discardViewFile(item.vaultItemId) }
+                _uiState.value = lockedState()
+            }
+        }
+    }
+
+    /** Closes the viewer and deletes its transient decrypted file. */
+    fun onViewerClosed() {
+        viewerJob?.cancel()
+        _uiState.value.viewer?.let { previewLoader?.discardViewFile(it.item.vaultItemId) }
+        _uiState.value = _uiState.value.copy(viewer = null)
+    }
+
+    /** Releases every decrypted surface: thumbnails, viewer content and temp files. */
+    private fun releaseDecryptedUi() {
+        thumbnailsJob?.cancel()
+        viewerJob?.cancel()
+        _uiState.value.viewer?.let { previewLoader?.discardViewFile(it.item.vaultItemId) }
     }
 
     /**
@@ -366,7 +469,9 @@ class VaultViewModel(
             biometricHardwareAvailable = biometricAvailable(),
             biometricUnlockEnabled = pinManager.isBiometricUnlockEnabled(),
             lockTimeoutSeconds = pinManager.lockTimeoutSeconds(),
-            items = emptyList()
+            items = emptyList(),
+            thumbnails = emptyMap(),
+            viewer = null
         )
     }
 
@@ -386,18 +491,23 @@ class VaultViewModel(
      * session, so returning to Hidden Photos always starts from the locked screen.
      */
     override fun onCleared() {
+        releaseDecryptedUi()
         clearPreviews()
         session.lock()
         super.onCleared()
     }
 
     companion object {
+        /** Upper bound on decrypted grid thumbnails kept in memory. */
+        private const val MAX_THUMBNAILS = 120
+
         fun factory(
             vaultDao: VaultDao,
             pinManager: VaultPinManager,
             session: VaultSession,
             biometricAvailable: () -> Boolean,
-            clearPreviews: () -> Unit = {}
+            clearPreviews: () -> Unit = {},
+            previewLoader: VaultMediaPreviewLoader? = null
         ): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
@@ -407,9 +517,23 @@ class VaultViewModel(
                         pinManager,
                         session,
                         biometricAvailable,
-                        clearPreviews
+                        clearPreviews,
+                        previewLoader
                     ) as T
                 }
             }
     }
 }
+
+/**
+ * What the vault viewer is showing. Only ever published while the session is
+ * unlocked; the decrypted content is released when the viewer closes or the
+ * vault locks.
+ */
+data class VaultViewerState(
+    val item: VaultItemEntity,
+    val loading: Boolean = true,
+    val bitmap: Bitmap? = null,
+    val videoFile: java.io.File? = null,
+    val error: String? = null
+)
