@@ -21,6 +21,7 @@ import com.mydrive.app.data.album.AlbumMutationResult
 import com.mydrive.app.data.album.GalleryAlbumCatalog
 import com.mydrive.app.data.local.CloudLibraryEntry
 import com.mydrive.app.data.local.FavoritesStore
+import com.mydrive.app.data.local.HiddenIdentity
 import com.mydrive.app.data.local.GalleryAlbumStore
 import com.mydrive.app.data.local.LibraryVisibilityStore
 import com.mydrive.app.data.local.MediaCatalogReconciler
