@@ -374,7 +374,8 @@ fun AppNavHost(
                         pinManager = app.vaultPinManager,
                         session = app.vaultSession,
                         biometricAvailable = { VaultBiometricGate.canOfferBiometric(app) },
-                        clearPreviews = app.vaultCrypto::clearTransientPreviews
+                        clearPreviews = app.vaultCrypto::clearTransientPreviews,
+                        previewLoader = app.vaultPreviewLoader
                     )
                 )
                 // Reuses the existing vault authentication/session layer: this route

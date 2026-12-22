@@ -66,7 +66,12 @@ class VaultCrypto(context: Context) {
      * Destination for a decrypted preview / temporary restore file. Only ever used
      * while the vault session is unlocked, and purged by [clearTransientPreviews].
      */
-    fun previewFile(vaultItemId: String): File = File(previewDir, "$vaultItemId$PREVIEW_SUFFIX")
+    fun previewFile(vaultItemId: String, tag: String? = null): File =
+        File(
+            previewDir,
+            if (tag.isNullOrBlank()) "$vaultItemId$PREVIEW_SUFFIX"
+            else "$vaultItemId-$tag$PREVIEW_SUFFIX"
+        )
 
     /**
      * Deletes every decrypted transient file. Called on lock, on background and on

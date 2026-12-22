@@ -2,6 +2,11 @@ package com.mydrive.app.ui.vault
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.widget.MediaController
+import android.widget.VideoView
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -32,6 +38,7 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,11 +54,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -68,6 +79,7 @@ import com.mydrive.app.ui.theme.Copper
 import com.mydrive.app.ui.theme.MediaShape
 import com.mydrive.app.ui.theme.Radius
 import com.mydrive.app.ui.theme.Spacing
+import java.io.File
 
 /**
  * Private Vault entry point (Settings → Hidden Photos).
@@ -197,8 +209,15 @@ fun VaultScreen(
                 onBack = onBack,
                 onOpenSettings = onOpenSettings,
                 onLock = viewModel::onLockRequested,
-                onBrowsePhotos = onBrowsePhotos
+                onBrowsePhotos = onBrowsePhotos,
+                onOpenItem = viewModel::onItemOpened
             )
+        }
+
+        // Drawn over the grid, and only while the session is unlocked: the viewer
+        // state is cleared on every lock path.
+        state.viewer?.let { viewer ->
+            VaultViewerOverlay(viewer = viewer, onClose = viewModel::onViewerClosed)
         }
     }
 }
@@ -393,7 +412,8 @@ private fun VaultMediaScreen(
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     onLock: () -> Unit,
-    onBrowsePhotos: () -> Unit
+    onBrowsePhotos: () -> Unit,
+    onOpenItem: (VaultItemEntity) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     var menuOpen by remember { mutableStateOf(false) }
@@ -469,7 +489,11 @@ private fun VaultMediaScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 items(state.items, key = { it.vaultItemId }) { item ->
-                    VaultMediaTile(item)
+                    VaultMediaTile(
+                        item = item,
+                        thumbnail = state.thumbnails[item.vaultItemId],
+                        onClick = { onOpenItem(item) }
+                    )
                 }
             }
         }
@@ -479,13 +503,17 @@ private fun VaultMediaScreen(
 /**
  * A gallery tile for one hidden item.
  *
- * Intentionally does NOT use the shared public thumbnail pipeline: vault tiles
- * render a neutral placeholder and are never backed by a decrypted preview until
- * the private vault preview cache provides one. Nothing here touches MediaStore or
- * writes into a public/shared cache directory.
+ * The picture comes from [thumbnail], which the vault decrypts into memory for
+ * the grid. It never uses the shared public thumbnail pipeline, so nothing here
+ * touches MediaStore or writes into a public/shared cache directory. Tapping a
+ * tile opens it in the vault viewer.
  */
 @Composable
-private fun VaultMediaTile(item: VaultItemEntity) {
+private fun VaultMediaTile(
+    item: VaultItemEntity,
+    thumbnail: Bitmap?,
+    onClick: () -> Unit
+) {
     val colors = MaterialTheme.colorScheme
     val isVideo = item.originalMimeType.startsWith("video/", ignoreCase = true)
     val label = if (isVideo) "Hidden video" else "Hidden photo"
@@ -495,27 +523,125 @@ private fun VaultMediaTile(item: VaultItemEntity) {
             .clip(MediaShape)
             .background(colors.surfaceVariant)
             .border(1.dp, colors.outlineVariant, MediaShape)
+            .clickable(onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = if (isVideo) Icons.Outlined.Videocam else Icons.Outlined.Image,
-            contentDescription = null,
-            tint = colors.onSurfaceVariant,
-            modifier = Modifier.size(26.dp)
-        )
+        val current = thumbnail
+        if (current != null && !current.isRecycled) {
+            Image(
+                bitmap = current.asImageBitmap(),
+                contentDescription = label,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Icon(
+                imageVector = if (isVideo) Icons.Outlined.Videocam else Icons.Outlined.Image,
+                contentDescription = null,
+                tint = colors.onSurfaceVariant,
+                modifier = Modifier.size(26.dp)
+            )
+        }
         if (isVideo) {
             Icon(
                 imageVector = Icons.Outlined.PlayArrow,
                 contentDescription = null,
-                tint = colors.onSurfaceVariant,
+                tint = if (current != null) Color.White else colors.onSurfaceVariant,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(Spacing.xxs)
-                    .size(14.dp)
+                    .size(18.dp)
             )
         }
     }
+}
+
+/**
+ * Full-screen viewer for one hidden item.
+ *
+ * Content is already decrypted by the ViewModel for this unlocked session. The
+ * overlay disappears as soon as the vault locks, and closing it deletes the
+ * transient decrypted file.
+ */
+@Composable
+private fun VaultViewerOverlay(
+    viewer: VaultViewerState,
+    onClose: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    BackHandler(onBack = onClose)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        when {
+            viewer.loading -> CircularProgressIndicator(
+                color = Copper,
+                strokeWidth = 2.dp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(32.dp)
+            )
+
+            viewer.error != null -> Text(
+                text = viewer.error,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(Spacing.xl)
+            )
+
+            viewer.bitmap != null -> Image(
+                bitmap = viewer.bitmap.asImageBitmap(),
+                contentDescription = viewer.item.originalFileName,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            viewer.videoFile != null -> VaultVideoPlayback(file = viewer.videoFile)
+        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(Spacing.md)
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.5f))
+                .clickable(onClick = onClose),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.AutoMirrored.Outlined.ArrowBack,
+                contentDescription = "Close",
+                tint = colors.onPrimary
+            )
+        }
+    }
+}
+
+/** Plays a decrypted video from the vault's transient private file. */
+@Composable
+private fun VaultVideoPlayback(file: File) {
+    AndroidView(
+        factory = { context ->
+            VideoView(context).apply {
+                setMediaController(MediaController(context).also { it.setAnchorView(this) })
+                setOnPreparedListener { player ->
+                    player.isLooping = false
+                    start()
+                }
+                setVideoPath(file.absolutePath)
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
+        onRelease = { view -> runCatching { view.stopPlayback() } }
+    )
 }
 
 @Composable
