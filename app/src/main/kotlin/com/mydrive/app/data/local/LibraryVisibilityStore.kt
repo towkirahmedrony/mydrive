@@ -67,6 +67,23 @@ data class TrashedIdentity(
     val trashedAtMillis: Long = 0L
 )
 
+/**
+ * The durable identity of a media the user hid (not trashed).
+ *
+ * The local file is removed from the phone's MediaStore when a photo is hidden, so
+ * the gallery id alone can no longer be resolved back to a MediaStore id or a cloud
+ * row after the next scan. Keeping the full identity is what stops the media's cloud
+ * rows from being composed back into Photos/Albums as a cloud-only tile.
+ */
+@Serializable
+data class HiddenIdentity(
+    val localId: String,
+    val localMediaId: Long = 0L,
+    val remoteMediaIds: List<String> = emptyList(),
+    val clientUploadId: String? = null,
+    val hiddenAtMillis: Long = 0L
+)
+
 class LibraryVisibilityStore(context: Context) {
 
     private val preferences = context.applicationContext
@@ -108,12 +125,63 @@ class LibraryVisibilityStore(context: Context) {
         if (next.remove(localId)) {
             preferences.edit().putStringSet(UserStoreKeys.hidden(userId), next).apply()
         }
+        val current = hiddenIdentities()
+        if (current.containsKey(localId)) {
+            preferences.edit()
+                .putString(UserStoreKeys.hiddenIdentities(userId), json.encodeToString(current - localId))
+                .apply()
+        }
     }
 
     @Synchronized
     fun replaceHidden(ids: Set<String>) {
         val userId = ownerUserId ?: return
-        preferences.edit().putStringSet(UserStoreKeys.hidden(userId), HashSet(ids)).apply()
+        // A hidden identity is durable evidence that must survive a cloud-only
+        // replacement of the hidden set: its cloud rows are filtered by the identity.
+        val next = HashSet(ids) + hiddenIdentities().keys
+        preferences.edit().putStringSet(UserStoreKeys.hidden(userId), next).apply()
+    }
+
+    /** Durable identities of media the user hid through the gallery Hide action. */
+    @Synchronized
+    fun hiddenIdentities(): Map<String, HiddenIdentity> {
+        val userId = ownerUserId ?: return emptyMap()
+        val raw = preferences.getString(UserStoreKeys.hiddenIdentities(userId), null) ?: return emptyMap()
+        return try {
+            json.decodeFromString<Map<String, HiddenIdentity>>(raw)
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    /**
+     * Records a hidden media identity and adds its local id to the hidden set.
+     *
+     * Repeated hides merge into the existing record instead of dropping what an
+     * earlier attempt learned (the MediaStore id, the cloud row ids, the queue id).
+     */
+    @Synchronized
+    fun recordHiddenIdentity(identity: HiddenIdentity) {
+        if (identity.localId.isBlank()) return
+        val userId = ownerUserId ?: return
+        val nextHidden = HashSet(hiddenLocalIds())
+        nextHidden += identity.localId
+        val nextIdentities = HashMap(hiddenIdentities())
+        val previous = nextIdentities[identity.localId]
+        nextIdentities[identity.localId] = if (previous == null) {
+            identity
+        } else {
+            previous.copy(
+                localMediaId = identity.localMediaId.takeIf { it > 0L } ?: previous.localMediaId,
+                remoteMediaIds = (previous.remoteMediaIds + identity.remoteMediaIds).distinct(),
+                clientUploadId = identity.clientUploadId ?: previous.clientUploadId,
+                hiddenAtMillis = identity.hiddenAtMillis.takeIf { it > 0L } ?: previous.hiddenAtMillis
+            )
+        }
+        preferences.edit()
+            .putStringSet(UserStoreKeys.hidden(userId), nextHidden)
+            .putString(UserStoreKeys.hiddenIdentities(userId), json.encodeToString(nextIdentities))
+            .apply()
     }
 
     @Synchronized
@@ -294,10 +362,18 @@ class LibraryVisibilityStore(context: Context) {
         val remaining = current - localIds.toSet()
         if (remaining.size == current.size) return
         val nextHidden = HashSet(hiddenLocalIds()) - localIds.toSet()
-        preferences.edit()
+        val currentHiddenIdentities = hiddenIdentities()
+        val remainingHiddenIdentities = currentHiddenIdentities - localIds.toSet()
+        val editor = preferences.edit()
             .putStringSet(UserStoreKeys.hidden(userId), nextHidden)
             .putString(UserStoreKeys.trashedIdentities(userId), json.encodeToString(remaining))
-            .apply()
+        if (remainingHiddenIdentities.size != currentHiddenIdentities.size) {
+            editor.putString(
+                UserStoreKeys.hiddenIdentities(userId),
+                json.encodeToString(remainingHiddenIdentities)
+            )
+        }
+        editor.apply()
     }
 
     @Synchronized

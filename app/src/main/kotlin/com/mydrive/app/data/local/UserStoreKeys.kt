@@ -40,4 +40,11 @@ object UserStoreKeys {
      * a deleted media when the local MediaStore copy is no longer indexable.
      */
     fun trashedIdentities(userId: String) = "trashed_identities/$userId"
+
+    /**
+     * The durable identity of every media the user hid through the gallery Hide
+     * action. Kept per account so the media's cloud rows stay out of the gallery
+     * after its original file is removed from the phone's MediaStore.
+     */
+    fun hiddenIdentities(userId: String) = "hidden_identities/$userId"
 }

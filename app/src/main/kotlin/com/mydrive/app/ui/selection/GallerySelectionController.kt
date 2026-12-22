@@ -3,22 +3,36 @@ package com.mydrive.app.ui.selection
 import android.app.Application
 import android.content.Context
 import android.content.IntentSender
+import android.graphics.Bitmap
 import android.net.Uri
+import com.mydrive.app.MyDriveApp
+import com.mydrive.app.data.local.VaultItemEntity
+import com.mydrive.app.data.media.FullImageLoader
 import com.mydrive.app.data.model.MediaItem
+import com.mydrive.app.data.model.MediaType
+import com.mydrive.app.data.model.cacheVersion
+import com.mydrive.app.data.repository.DeleteMediaResult
 import com.mydrive.app.data.repository.MediaRepository
 import com.mydrive.app.data.repository.RemoveFromLibraryResult
+import com.mydrive.app.data.vault.VaultCrypto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.util.UUID
 
 data class GalleryDeleteConfirmation(
     val intentSender: IntentSender,
     val alreadyPerformedOnApproval: Boolean,
     val currentId: String,
-    val remainingIds: List<String>
+    val remainingIds: List<String>,
+    /** True when the confirmation belongs to the Hide flow instead of Delete. */
+    val hide: Boolean = false
 )
 
 data class GalleryManageMediaRequest(
@@ -43,6 +57,7 @@ class GallerySelectionController(
     private val scope: CoroutineScope,
     private val visibleItems: () -> List<MediaItem>
 ) {
+    private val application: Application = app
     private val context: Context = app.applicationContext
 
     private val _selection = MutableStateFlow(MediaSelectionState())
@@ -72,6 +87,14 @@ class GallerySelectionController(
     private var manageMediaRetryId: String? = null
     private var trashCounts = BulkItemCounts()
     private var trashSucceeded = ArrayList<String>()
+    private var hideCounts = BulkItemCounts()
+    private var hideSucceeded = ArrayList<String>()
+
+    /** Vault records created by the current hide run, so a failed hide can be rolled back. */
+    private val hideCreatedVaultItems = HashMap<String, String>()
+
+    /** Vault record backing each pending hide, used to mark the original removed. */
+    private val hideVaultItemIds = HashMap<String, String>()
 
     fun published(visible: List<MediaItem>): MediaSelectionState {
         val eligible = MediaSelection.eligibleIdSet(visible)
@@ -226,6 +249,10 @@ class GallerySelectionController(
     fun onSystemConfirmationResult(approved: Boolean) {
         val request = _confirmation.value ?: return
         _confirmation.value = null
+        if (request.hide) {
+            handleHideConfirmation(request, approved)
+            return
+        }
         if (!approved) {
             trashCounts = recordTrashFailure(trashCounts)
             finishOrContinue(skipId = request.currentId, remaining = request.remainingIds)
@@ -265,6 +292,274 @@ class GallerySelectionController(
 
     fun consumeUserMessage() {
         _userMessage.value = null
+    }
+
+    // ── Hide ─────────────────────────────────────────────────────────────────
+
+    /**
+     * Hides the selected media.
+     *
+     * A hidden photo is not merely removed from the My Drive library: an encrypted
+     * copy is stored in the Private Vault, and the original is deleted from the
+     * phone's MediaStore, so it is gone from the phone's storage and from every
+     * other gallery app. Android may ask the user to confirm the file deletion; the
+     * hide is rolled back if that confirmation is denied.
+     */
+    fun requestHideSelected() {
+        val ids = _selection.value.selectedIds.toList()
+        if (ids.isEmpty() || _progress.value.inProgress) return
+        hideCounts = BulkItemCounts()
+        hideSucceeded = ArrayList()
+        hideCreatedVaultItems.clear()
+        hideVaultItemIds.clear()
+        runHide(ids)
+    }
+
+    private fun runHide(ids: List<String>) {
+        if (ids.isEmpty()) {
+            completeHide()
+            return
+        }
+        scope.launch { processHideQueue(ids) }
+    }
+
+    private sealed interface HideAttempt {
+        data object Completed : HideAttempt
+        data object Failed : HideAttempt
+        data object Paused : HideAttempt
+    }
+
+    private suspend fun processHideQueue(ids: List<String>) {
+        var remaining = ids
+        while (remaining.isNotEmpty()) {
+            val id = remaining.first()
+            val rest = remaining.drop(1)
+            val processed = hideCounts.total
+            _progress.value = BulkActionProgress(
+                inProgress = true,
+                kind = BulkActionKind.HIDE,
+                processed = processed,
+                total = processed + remaining.size
+            )
+            val item = visibleItems().firstOrNull { it.id == id }
+                ?: repository.deviceMediaById(id)
+                ?: repository.mediaById(id)
+            when (hideAttempt(id, item, rest)) {
+                HideAttempt.Completed -> {
+                    hideCounts = hideCounts.copy(succeeded = hideCounts.succeeded + 1)
+                    hideSucceeded.add(id)
+                    remaining = rest
+                }
+                HideAttempt.Failed -> {
+                    hideCounts = hideCounts.copy(failed = hideCounts.failed + 1)
+                    remaining = rest
+                }
+                HideAttempt.Paused -> return
+            }
+        }
+        completeHide()
+    }
+
+    private suspend fun hideAttempt(
+        id: String,
+        item: MediaItem?,
+        remaining: List<String>
+    ): HideAttempt {
+        val app = application as? MyDriveApp
+        // Hides in the library locally first. This works with no account or offline.
+        val result = repository.hideFromMyDrive(id)
+        if (result != RemoveFromLibraryResult.Success) return HideAttempt.Failed
+        val localItem = listOfNotNull(item, repository.deviceMediaById(id))
+            .firstOrNull { isLocalContentItem(it) }
+            ?: return HideAttempt.Completed
+        val prepared = withContext(Dispatchers.IO) { ensureVaultCopy(app, localItem) }
+        if (!prepared.ok) {
+            rollbackHide(id)
+            return HideAttempt.Failed
+        }
+        prepared.createdVaultItemId?.let { hideCreatedVaultItems[id] = it }
+        prepared.vaultItemId?.let { hideVaultItemIds[id] = it }
+        return when (val delete = repository.deleteMediaFromDevice(context, id)) {
+            DeleteMediaResult.Success -> {
+                markVaultOriginalRemoved(app, hideVaultItemIds[id])
+                HideAttempt.Completed
+            }
+            is DeleteMediaResult.RequiresSystemConfirmation -> {
+                _confirmation.value = GalleryDeleteConfirmation(
+                    intentSender = delete.intentSender,
+                    alreadyPerformedOnApproval = delete.alreadyPerformedOnApproval,
+                    currentId = id,
+                    remainingIds = remaining,
+                    hide = true
+                )
+                HideAttempt.Paused
+            }
+            DeleteMediaResult.RequiresManageMedia,
+            DeleteMediaResult.NotFound,
+            DeleteMediaResult.PermissionDenied,
+            DeleteMediaResult.Failed -> {
+                rollbackHide(id)
+                HideAttempt.Failed
+            }
+        }
+    }
+
+    private fun handleHideConfirmation(request: GalleryDeleteConfirmation, approved: Boolean) {
+        if (!approved) {
+            scope.launch {
+                rollbackHide(request.currentId)
+                hideCounts = hideCounts.copy(failed = hideCounts.failed + 1)
+                finishHideOrContinue(skipId = request.currentId, remaining = request.remainingIds)
+            }
+            return
+        }
+        if (request.alreadyPerformedOnApproval) {
+            scope.launch {
+                val app = application as? MyDriveApp
+                markVaultOriginalRemoved(app, hideVaultItemIds[request.currentId])
+                hideCounts = hideCounts.copy(succeeded = hideCounts.succeeded + 1)
+                hideSucceeded.add(request.currentId)
+                finishHideOrContinue(skipId = request.currentId, remaining = request.remainingIds)
+            }
+        } else {
+            // The system granted access for this file; delete it now.
+            runHide(listOf(request.currentId) + request.remainingIds)
+        }
+    }
+
+    private fun finishHideOrContinue(skipId: String, remaining: List<String>) {
+        if (remaining.isEmpty()) {
+            completeHide()
+        } else {
+            runHide(remaining)
+        }
+    }
+
+    private fun completeHide() {
+        scope.launch {
+            repository.refresh(force = true)
+            _progress.value = BulkActionProgress()
+            if (hideSucceeded.isNotEmpty()) {
+                _selection.value = MediaSelection.minus(_selection.value, hideSucceeded)
+            }
+            if (_selection.value.selectedIds.isEmpty()) {
+                _selection.value = MediaSelection.exit()
+            }
+            _userMessage.value = when {
+                hideCounts.failed == 0 && hideCounts.succeeded == 1 ->
+                    "Hidden from gallery and phone storage"
+                hideCounts.failed == 0 ->
+                    "${hideCounts.succeeded} items hidden from gallery and phone storage"
+                hideCounts.succeeded == 0 -> "Could not hide selected items"
+                else -> "${hideCounts.succeeded} hidden, ${hideCounts.failed} failed"
+            }
+            hideCounts = BulkItemCounts()
+            hideSucceeded = ArrayList()
+            hideCreatedVaultItems.clear()
+            hideVaultItemIds.clear()
+        }
+    }
+
+    /** Reverts a failed or denied hide so the photo stays visible and on the phone. */
+    private suspend fun rollbackHide(id: String) {
+        val app = application as? MyDriveApp
+        val created = hideCreatedVaultItems.remove(id)
+        hideVaultItemIds.remove(id)
+        if (app != null && created != null) {
+            runCatching { app.vaultDao.delete(created) }
+            runCatching { app.vaultCrypto.deleteVaultCopy(created) }
+        }
+        repository.unhideFromMyDrive(id)
+    }
+
+    private fun isLocalContentItem(item: MediaItem): Boolean {
+        if (!item.originLocal && item.mediaStoreId <= 0L) return false
+        val uri = runCatching { Uri.parse(item.uri) }.getOrNull() ?: return false
+        return uri.scheme == "content" && !uri.authority.isNullOrBlank()
+    }
+
+    private fun vaultLocalId(item: MediaItem): Long =
+        item.mediaStoreId.takeIf { it > 0L }
+            ?: -(kotlin.math.abs(item.id.hashCode()).toLong() + 1L)
+
+    private data class VaultPrepResult(
+        val ok: Boolean,
+        val vaultItemId: String? = null,
+        /** Set only when this call created the vault record (safe to roll back). */
+        val createdVaultItemId: String? = null
+    )
+
+    private suspend fun ensureVaultCopy(app: MyDriveApp?, item: MediaItem): VaultPrepResult {
+        if (app == null) return VaultPrepResult(false)
+        val localId = vaultLocalId(item)
+        val existing = runCatching { app.vaultDao.findActiveByLocalMediaId(localId) }.getOrNull()
+        if (existing != null) {
+            return VaultPrepResult(ok = true, vaultItemId = existing.vaultItemId)
+        }
+        val stream = openStreamForVault(item, app) ?: return VaultPrepResult(false)
+        val vaultItemId = UUID.randomUUID().toString()
+        val result = runCatching {
+            stream.use { app.vaultCrypto.encryptToVault(vaultItemId, it) }
+        }.getOrNull()
+        if (result !is VaultCrypto.VaultWriteResult.Success) return VaultPrepResult(false)
+        val now = System.currentTimeMillis()
+        val entity = VaultItemEntity(
+            vaultItemId = vaultItemId,
+            remoteMediaId = item.remoteMediaId,
+            localMediaId = localId,
+            encryptedFileName = result.fileName,
+            encryptedFileSize = result.ciphertextBytes,
+            encryptedSha256 = result.ciphertextSha256,
+            originalMimeType = item.mimeType.ifBlank {
+                if (item.type == MediaType.VIDEO) "video/*" else "image/*"
+            },
+            originalFileName = item.filename,
+            originalFileSize = item.fileSizeBytes,
+            vaultStatus = VaultItemEntity.STATUS_READY,
+            createdAt = now,
+            updatedAt = now,
+            hiddenAt = now,
+            restoredAt = null,
+            originalRemoved = false
+        )
+        val inserted = runCatching { app.vaultDao.upsert(entity) }.isSuccess
+        if (!inserted) {
+            runCatching { app.vaultCrypto.deleteVaultCopy(vaultItemId) }
+            return VaultPrepResult(false)
+        }
+        return VaultPrepResult(ok = true, vaultItemId = vaultItemId, createdVaultItemId = vaultItemId)
+    }
+
+    private suspend fun markVaultOriginalRemoved(app: MyDriveApp?, vaultItemId: String?) {
+        if (app == null || vaultItemId.isNullOrBlank()) return
+        runCatching {
+            app.vaultDao.updateStatus(
+                vaultItemId = vaultItemId,
+                status = VaultItemEntity.STATUS_READY,
+                updatedAt = System.currentTimeMillis(),
+                originalRemoved = true
+            )
+        }
+    }
+
+    private suspend fun openStreamForVault(item: MediaItem, app: MyDriveApp): InputStream? {
+        val uri = runCatching { Uri.parse(item.uri) }.getOrNull()
+        if (uri != null && (uri.scheme == "content" || uri.scheme == "file")) {
+            val stream = runCatching { app.contentResolver.openInputStream(uri) }.getOrNull()
+            if (stream != null) return stream
+        }
+        val bitmap = FullImageLoader.load(
+            context = app,
+            uriString = item.displayUri,
+            maxDimPx = 2048,
+            fallbackMediaId = item.remoteMediaId,
+            previewUri = item.thumbnailUrl,
+            sessionProvider = app.sessionProvider,
+            version = item.cacheVersion
+        ) ?: return null
+        val output = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 92, output)
+        return ByteArrayInputStream(output.toByteArray())
     }
 
     private fun runTrash(ids: List<String>) {
